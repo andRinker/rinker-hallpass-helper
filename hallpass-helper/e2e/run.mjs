@@ -94,9 +94,9 @@ try {
   builtIn.make.hallpass.steps.length === 10 &&
     builtIn.make.create.steps.length === 10 &&
     builtIn.endVia.hallpass.steps.length === 2 &&
-    builtIn.endVia.hallpass.alternates?.length === 1 &&
+    builtIn.endVia.hallpass.alternates?.length === 2 &&
     builtIn.endVia.create.opener,
-  "built in: both ways of making and ending are installed on their own, with a way for an open pass box and a closed one",
+  "built in: both ways of making and ending are installed on their own, with a way for an open pass box, a closed one, and the Table view",
 );
   // Steps recorded on the mock pages stand in for the real built-in ones; macrosOverride keeps the build from replacing them.
   await sw.evaluate((macros) => chrome.storage.local.set({ macros, macrosOverride: true }), fixture);
@@ -460,6 +460,38 @@ try {
   r = await bEnd();
   check(r?.ok && (await bState()) === "Jordan Miller:Library", "built-in end: another student's pass box is open, so theirs isn't ended by mistake", JSON.stringify(r));
   check(!(await bp.evaluate(() => window.__mock.log.join())).includes("ended Jordan"), "built-in end: the other student's pass was left alone");
+  // Table view: the name is plain text in the row and the button says View.
+  const bView = (view) => bp.evaluate((v) => { window.__mock.view = v; renderList(); }, view);
+  await bView("table");
+  await bReset([["Jordan Miller", "Library"], ["Sam Cho", "Nurse"], ["Ava Lee", "Nurse"]]);
+  r = await bEnd();
+  check(r?.ok && (await bState()) === "Jordan Miller:Library,Sam Cho:Nurse", "built-in end, Table view: the student's own View button is used, then End Pass", JSON.stringify(r));
+  check(!(await bp.evaluate(() => window.__mock.log.join())).match(/ended (Jordan|Sam)/), "built-in end, Table view: other students' rows were left alone");
+  await bReset([["Jordan Miller", "Library"], ["Ava Lee", "Nurse"]]);
+  await bp.click("tbody tr:nth-child(1) button");
+  r = await bEnd();
+  check(r?.ok && (await bState()) === "Jordan Miller:Library", "built-in end, Table view: another student's Pass Details is open, theirs isn't ended by mistake", JSON.stringify(r));
+  await bReset([["Jordan Miller", "Library"]]);
+  r = await bEnd();
+  check(r?.ok === false && (await bState()) === "Jordan Miller:Library", "built-in end, Table view: a student with no row is reported as stuck, nothing ended", JSON.stringify(r));
+  await bView("grid");
+  // The real Table view, saved name-free from a failed run: the helper's first step (that row's View button) now finds
+  // its target. The saved page is static, so End Pass never shows up and the Table way stops at step 2, not step 1.
+  {
+    const tableHtml = readFileSync(path.join(here, "fixtures", "campus-table-view.html"), "utf8");
+    await ctx.route("https://campus.goguardian.com/table-fixture", (route) => route.fulfill({ contentType: "text/html", body: tableHtml }));
+    const tp = await ctx.newPage();
+    watch(tp, "table-fixture");
+    await tp.goto("https://campus.goguardian.com/table-fixture");
+    await tp.bringToFront();
+    const res = await sw.evaluate(async () => {
+      const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/table-fixture" });
+      return chrome.tabs.sendMessage(t.id, { type: "end-pass", method: "hallpass", student: { first: "Demo", last: "Bravo" } });
+    });
+    check(res?.reason === "stuck" && (res.notes ?? []).some((n) => /Way 3 got stuck at step 2/.test(n)), "real Table view: the student's row View button is found (the Table way gets to step 2)", JSON.stringify(res));
+    await tp.close();
+    await bp.bringToFront();
+  }
   // Read-only self-check (dry run) and scrubbed DOM snapshot exporter against the built-in mock page.
   await bReset([["Jordan Miller", "Library"], ["Ava Lee", "Nurse"]]);
   await bp.click("#list li:nth-child(2) button");
@@ -674,8 +706,8 @@ try {
   });
   check(
     edgeDiag1?.ok &&
-      /\[end via hallpass\][\s\S]*Way 1 of 2[\s\S]*1\. \[final\] Click "End Pass": READY \(1 match\)/.test(edgeDiag1.report) &&
-      /Way 2 of 2[\s\S]*2\. \[fixed\] Click "End Pass" \(optional\): READY \(1 match\)/.test(edgeDiag1.report) &&
+      /\[end via hallpass\][\s\S]*Way 1 of 3[\s\S]*1\. \[final\] Click "End Pass": READY \(1 match\)/.test(edgeDiag1.report) &&
+      /Way 2 of 3[\s\S]*2\. \[fixed\] Click "End Pass" \(optional\): READY \(1 match\)/.test(edgeDiag1.report) &&
       /4\. \[student\] Type "\{student\}" in "Select student": not on screen \(0\)/.test(edgeDiag1.report),
     "real-DOM bug fixes: End Pass resolves cleanly to foreground Pass Details (no ambiguity) and type step ignores button[role=combobox]",
     edgeDiag1?.report,
