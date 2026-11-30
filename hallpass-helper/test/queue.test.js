@@ -63,3 +63,20 @@ test("dueToEnd finds passes whose minutes are up, skipping ones that already fai
     ["a", "b"],
   );
 });
+
+test("applyEdit adds, moves, removes and clears from the lists as they are now", async () => {
+  const { applyEdit } = await import("../lib/queue.js");
+  const ava = { id: "a", student: { first: "Ava", last: "Lee" } };
+  const sam = { id: "s", student: { first: "Sam", last: "Cho" } };
+  const state = { queue: [ava], outPasses: [{ id: "o", student: { first: "Jo", last: "Mo" } }] };
+  assert.deepEqual(applyEdit(state, { op: "add", entry: sam }).patch.queue.map((e) => e.id), ["a", "s"]);
+  assert.equal(applyEdit(state, { op: "add", entry: { id: "x", student: { first: "ava", last: "LEE" } } }).error, "queue");
+  assert.equal(applyEdit(state, { op: "add", entry: { id: "x", student: { first: "Jo", last: "Mo" } } }).error, "out");
+  assert.equal(applyEdit(state, { op: "add", entry: { id: "x" } }).error, "bad-entry");
+  const two = { ...state, queue: [ava, sam] };
+  assert.deepEqual(applyEdit(two, { op: "move", id: "s", by: -1 }).patch.queue.map((e) => e.id), ["s", "a"]);
+  assert.equal(applyEdit(two, { op: "move", id: "a", by: -1 }).error, "no-move");
+  assert.deepEqual(applyEdit(two, { op: "remove", id: "a" }).patch.queue.map((e) => e.id), ["s"]);
+  assert.deepEqual(applyEdit(two, { op: "clear-pass", id: "o" }).patch.outPasses, []);
+  assert.equal(applyEdit(two, { op: "nope" }).error, "unknown");
+});

@@ -113,6 +113,8 @@ button.link {
   background: none;
   color: var(--accent);
   padding: 0;
+  min-width: 24px;
+  min-height: 24px;
 }
 
 .errors {

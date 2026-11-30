@@ -21,7 +21,10 @@ The helper already knows HallPass's screens. The steps for making and ending a p
 - **Pick one way at a time.** A switch under the status line, **Make and end passes through**, chooses HallPass website or Home screen → Create Pass window. The helper uses only that way, for making and ending, and never switches by itself. If the chosen way's page isn't open, it says so plainly and waits. Chrome may block a window the helper opens; if the queue pauses saying the window didn't open, click Create Pass yourself once and Resume.
 - **Ending passes has the same two ways.** On the HallPass website, ending is a single click on the student's button. From the home screen, the helper clicks the student's button, then **End Pass** and **Close** in the small window. When time is up or you press Back, the helper ends the pass the way the switch says.
 - **Destinations.** Bathroom, water and the rest are chosen by name from your Settings list, the same way you'd pick them in HallPass.
-- **HallPass has to stay open.** The helper works in your open HallPass tab. While it makes or ends a pass, it brings that tab forward for a moment and then switches back. To keep that out of sight (say, on a projector), give HallPass its own Chrome window.
+- **HallPass has to stay open.** The helper works in your open HallPass tab. While it makes or ends a pass, it brings that tab forward for a moment and then switches back. To keep that out of sight (say, on a projector), give HallPass its own Chrome window. The side panel shows a note when HallPass shares a window with your other tabs.
+- **Notices.** Pop-up notices say "A pass ended" without the student's name, unless you turn that off in Settings. Settings also has **Clear all saved students**, which erases class lists, the queue and the Out now list from this browser.
+- **If the helper isn't sure it made a pass.** When HallPass doesn't answer after the clicks, the queue pauses and asks you to check HallPass before you press Resume, so no one gets two passes.
+- **Where it runs.** Only on campus.goguardian.com, teacher.goguardian.com and hallpass.goguardian.com. Needs Chrome 120 or newer.
 - **Name-free page outline.** If the helper gets stuck, use **Copy outline of open GoGuardian pages**. It produces a text outline of every open GoGuardian page with student and staff names turned into "Xxxxx". Look it over, then send it to yourself.
 
 ## At school: setting it up
@@ -32,7 +35,8 @@ The helper already knows HallPass's screens. The steps for making and ending a p
    - On Windows the path usually looks like `Downloads\rinker-hallpass-helper-tester\rinker-hallpass-helper-tester\hallpass-helper` (the middle part is the name of the branch you downloaded, such as `tester` or `stable`).
    - If Chrome says **"Manifest file is missing or unreadable"**, you chose a folder above `hallpass-helper`. Go one level deeper.
 4. Pin the extension, click its icon to open the side panel, and click **Settings**. Fill in:
-   - your school, name, room and destinations, exactly as HallPass shows them
+   - your destinations, exactly as HallPass shows them (school, name and room are optional: they only help hide names in the page outline)
+   - whether pop-up notices leave out student names (on by default)
    - how many of your students can be out at once (1) and when passes end (7 minutes)
    - your class lists, so names are suggested as you type (optional)
 5. Under the status line, set **Make and end passes through** to the way you use HallPass: the website, or the home screen with the Create Pass window.
@@ -64,6 +68,8 @@ npm run test:e2e   # loads the extension in Chromium against e2e/mock-hallpass.h
 - checks passes go to the HallPass tab with the home screen in front
 - switches to the home screen → pop-up way and checks passes are made in the pop-up, not in the main HallPass tab, then switches back
 - checks that the outline has no names
+- replays the built-in steps themselves (both ways, making and ending) on `e2e/mock-campus.html`, a page laid out the way `lib/builtin.js` describes HallPass. It mirrors what the steps assume; the real site is still checked by hand
+- checks notices leave out names, and that a leftover Teach flag in a tab doesn't stall the helper
 
 Set `E2E_SHOTS=/some/dir` to save screenshots.
 
@@ -75,7 +81,6 @@ Set `E2E_SHOTS=/some/dir` to save screenshots.
 | `lib/tabs.js` | Finds the GoGuardian tab to work in (HallPass, the home screen or the Create Pass window) |
 | `content/core.js` | Plain-data helpers: guessing step roles, removing names, matching names, the outline's name filter |
 | `content/describe.js` | Describes an element so it can be found again after HallPass redraws |
-| `content/recorder.js` | Records clicks (kept for developers; not shown in the side panel) |
 | `content/replay.js` | Repeats the built-in steps for a student, Create included |
 | `content/outline.js` | The name-free page outline |
 | `content/hallpass.js` | Answers the side panel and background inside HallPass or the home screen |

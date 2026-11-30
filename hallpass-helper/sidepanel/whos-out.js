@@ -1,7 +1,6 @@
 // Out now: passes the helper made, with timers, a Back button, and a × for passes ended elsewhere.
-import { saveSettings } from "../lib/storage.js";
 import { endsAt } from "../lib/queue.js";
-import { $, h, toast } from "./shared.js";
+import { $, editLists, h, toast } from "./shared.js";
 
 let getSettings = () => ({});
 const ending = new Set();
@@ -10,15 +9,12 @@ export function initWhosOut(settingsGetter) {
   getSettings = settingsGetter;
 }
 
-async function remove(pass) {
-  const { outPasses } = getSettings();
-  await saveSettings({ outPasses: outPasses.filter((p) => p.id !== pass.id) });
-}
+const remove = (pass) => editLists({ op: "clear-pass", id: pass.id });
 
 async function back(pass) {
   if (!getSettings().macros.end) {
     await remove(pass);
-    toast("Cleared from this list. Teach the helper how you end a pass so Back ends it in HallPass too.");
+    toast("Cleared from this list. Back ends the pass in HallPass too, once the helper has steps for ending it.");
     return;
   }
   ending.add(pass.id);

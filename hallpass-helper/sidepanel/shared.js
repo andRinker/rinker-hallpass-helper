@@ -35,6 +35,9 @@ export async function askHallPass(message, place) {
   return chrome.tabs.sendMessage(tab.id, message).catch(() => ({ ok: false, reason: "no-reply" }));
 }
 
+// Changes to the queue and the Out now list are made by the background, one at a time (see queue-edit there).
+export const editLists = (edit) => chrome.runtime.sendMessage({ type: "queue-edit", edit }).catch(() => ({ ok: false, error: "no-reply" }));
+
 let toastTimer;
 export function toast(message) {
   $("toast").textContent = message;

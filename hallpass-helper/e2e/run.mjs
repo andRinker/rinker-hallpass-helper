@@ -85,6 +85,7 @@ try {
       ],
       maxOut: 1,
       autoEndMinutes: 7,
+      hideNamesInNotifications: false,
     }),
   );
   await until(async () => (await storage("macros")).macros.make?.create, "the built-in steps to be installed");
@@ -205,10 +206,13 @@ try {
   await panel.fill("#addName", "jordan mi");
   await panel.press("#addName", "Enter");
   await outIs("Priya Shah");
+  await sw.evaluate(() => chrome.storage.local.set({ hideNamesInNotifications: true }));
   await backdate(8);
   await until(async () => (await mockPasses()).length === 0, "Priya ended at 7 minutes while paused", 30000);
   await new Promise((r) => setTimeout(r, 1500));
   check((await mockPasses()).length === 0 && (await storage("queue")).queue?.length === 1, "pause: no one sent while paused");
+  const lastNote = (await sw.evaluate(() => self.__notes)).at(-1);
+  check(lastNote?.title === "Pass ended" && !/Priya|Shah/.test(JSON.stringify(lastNote)), "notices: names are left out when that setting is on", JSON.stringify(lastNote));
   await panel.getByRole("button", { name: "Resume" }).click();
   await until(async () => (await mockPasses()).join() === "Miller:Nurse", "Jordan Mi. sent after resuming");
   check(true, "pause: resuming sends the next student");
@@ -253,6 +257,83 @@ try {
   // The lane switch: with HallPass chosen, the status talks only about the HallPass website.
   await panel.getByLabel("Use HallPass website").check();
   await until(async () => /^\s*HallPass is open/.test((await panelText("#hallpass")) ?? ""), "status follows the lane switch");
+
+  // --- The built-in steps themselves, replayed on pages laid out the way lib/builtin.js describes them ---
+  // (A mirror of what the steps assume. Whether the real site matches is still checked by hand.)
+  const made = [];
+  const ended = [];
+  const campus = readFileSync(path.join(here, "mock-campus.html"), "utf8");
+  await ctx.route("https://*.goguardian.com/**", (route) => route.fulfill({ contentType: "text/html", body: campus }));
+  await ctx.route("https://teacher.goguardian.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>Home</title><button id="openCreate">Create a new hall pass</button><script>document.getElementById("openCreate").onclick = () => window.open("https://hallpass.goguardian.com/window/passes/create", "createpass", "popup,width=520,height=760");</script>`,
+    }),
+  );
+  await ctx.route("https://*.goguardian.com/__*", (route) => {
+    const u = new URL(route.request().url());
+    (u.pathname === "/__made" ? made : ended).push(`${u.searchParams.get("student")}${u.pathname === "/__made" ? `:${u.searchParams.get("dest")}` : ""}`);
+    return route.fulfill({ status: 204, body: "" });
+  });
+  for (const p of ctx.pages()) if (p !== panel) await p.close();
+  await sw.evaluate(() =>
+    chrome.storage.local.set({ macrosOverride: false, lane: "hallpass", queue: [], outPasses: [], queuePaused: false, queueProblem: "", hideNamesInNotifications: false }),
+  );
+  await panel.reload();
+  await until(async () => (await storage("macros")).macros.make?.hallpass?.steps?.length === 9, "the built-in steps back in place");
+
+  const bc = await ctx.newPage();
+  watch(bc, "campus");
+  await bc.goto("https://campus.goguardian.com/home");
+  await until(async () => /^\s*HallPass is open/.test((await panelText("#hallpass")) ?? ""), "panel sees the campus page");
+  await until(async () => !(await panel.locator("#windowNote").isHidden()), "panel warns that HallPass shares a window", 8000);
+  check(true, "projector note: the panel warns when HallPass shares a window with other tabs");
+  await panel.click('#destinations button:text("Nurse")');
+  await panel.fill("#addName", "ava lee");
+  await panel.press("#addName", "Enter");
+  await until(async () => made.includes("Ava Lee:Nurse"), "built-in steps made the pass on the HallPass website", 30000);
+  check(true, "built-in steps: HallPass website lane makes a pass (type then pick, both boxes)");
+  await until(async () => (await storage("outPasses")).outPasses?.length === 1, "the pass shows in Out now");
+  await panel.getByRole("button", { name: "Back" }).click();
+  await until(async () => ended.includes("Ava Lee"), "built-in steps ended the pass on the HallPass website", 30000);
+  check(true, "built-in steps: HallPass website lane ends a pass (student button, End Pass, Close)");
+  await until(async () => (await storage("outPasses")).outPasses?.length === 0, "Out now is empty after Back");
+
+  // A tab left in teach mode by an older build no longer stops the helper.
+  await bc.evaluate(() => sessionStorage.setItem("hph-recording", JSON.stringify({ kind: "create", steps: [] })));
+  await bc.reload();
+  const reply = await sw.evaluate(async () => {
+    const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/*" });
+    return chrome.tabs.sendMessage(t.id, { type: "end-pass", method: "hallpass", student: { first: "No", last: "Body" } }).catch(() => ({ ok: false, reason: "no-reply" }));
+  });
+  check(reply?.reason === "stuck", "stale teach flag: the helper still works and doesn't stall", JSON.stringify(reply));
+  await bc.evaluate(() => sessionStorage.removeItem("hph-recording"));
+
+  // --- Home screen -> window lane with the built-in steps ---
+  await panel.getByLabel("Use Home screen → Create Pass window").check();
+  await sw.evaluate(() => chrome.storage.local.set({ outPasses: [], queue: [], queueProblem: "" }));
+  const home3 = await ctx.newPage();
+  watch(home3, "home3");
+  await home3.goto("https://teacher.goguardian.com/classrooms/active");
+  await home3.bringToFront();
+  await until(async () => /^\s*GoGuardian is open/.test((await panelText("#hallpass")) ?? ""), "panel sees the home screen");
+  await panel.click('#destinations button:text("Library")');
+  await panel.fill("#addName", "sam cho");
+  await panel.press("#addName", "Enter");
+  await until(async () => made.includes("Sam Cho:Library"), "built-in steps made the pass through the Create Pass window", 40000);
+  check(true, "built-in steps: home screen lane opens the window, chooses the site and makes a pass");
+  await until(async () => (await storage("outPasses")).outPasses?.length === 1, "the window pass shows in Out now", 20000);
+  await until(async () => !ctx.pages().some((p) => p.url().includes("/window/passes/create")), "the window closes itself", 20000);
+  await home3.evaluate(() => {
+    const b = document.createElement("button");
+    b.textContent = "Sam Cho";
+    b.onclick = () => window.open("https://hallpass.goguardian.com/window/passes/create?end=Sam%20Cho", "createpass", "popup,width=520,height=760");
+    document.body.append(b);
+  });
+  await panel.getByRole("button", { name: "Back" }).click();
+  await until(async () => ended.includes("Sam Cho"), "built-in steps ended the pass through the window", 40000);
+  check(true, "built-in steps: home screen lane ends a pass in the window");
+  await until(async () => (await storage("outPasses")).outPasses?.length === 0, "Out now is empty again", 20000);
 
   check(errors.length === 0, "no console errors", errors.join("\n     "));
 } catch (err) {

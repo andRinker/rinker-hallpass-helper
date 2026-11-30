@@ -11,9 +11,11 @@ export const DEFAULTS = {
   roster: [],
   // How many of my students can be out (or waiting in HallPass) at once before the next one is sent.
   maxOut: 1,
+  // Notices that pop up on screen leave out student names unless this is turned off in Settings.
+  hideNamesInNotifications: true,
   // Passes are ended in HallPass after this many minutes.
   autoEndMinutes: 7,
-  // Taught steps: { create: { steps, taughtAt, host }, end: { steps, taughtAt, host } }
+  // The steps for making and ending passes (built in, see lib/builtin.js): { make, endVia, create, end }
   macros: {},
   // Which way passes are made AND ended: "hallpass" or "create" (home screen -> pop-up). Empty: the first one taught.
   lane: "",

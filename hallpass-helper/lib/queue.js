@@ -60,6 +60,34 @@ export function nextToSend({ queue = [], outPasses = [], maxOut = 1, queuePaused
   return outPasses.length < Math.max(1, maxOut) ? queue[0] : null;
 }
 
+// A change to the queue or the Out now list, worked out from the lists as they are right now.
+// Returns { patch } to save, or { error } when nothing should change.
+export function applyEdit(settings, edit) {
+  const { queue = [], outPasses = [] } = settings;
+  switch (edit?.op) {
+    case "add": {
+      const student = edit.entry?.student;
+      if (typeof student?.first !== "string" || typeof student?.last !== "string") return { error: "bad-entry" };
+      const where = alreadyListed(settings, student);
+      return where ? { error: where } : { patch: { queue: [...queue, edit.entry] } };
+    }
+    case "move": {
+      const i = queue.findIndex((e) => e.id === edit.id);
+      const j = i + edit.by;
+      if (i < 0 || j < 0 || j >= queue.length) return { error: "no-move" };
+      const next = [...queue];
+      [next[i], next[j]] = [next[j], next[i]];
+      return { patch: { queue: next } };
+    }
+    case "remove":
+      return { patch: { queue: queue.filter((e) => e.id !== edit.id) } };
+    case "clear-pass":
+      return { patch: { outPasses: outPasses.filter((p) => p.id !== edit.id) } };
+    default:
+      return { error: "unknown" };
+  }
+}
+
 export const endsAt = (pass, minutes) => pass.startedAt + minutes * 60000;
 
 // Passes whose time is up and haven't already failed to end.

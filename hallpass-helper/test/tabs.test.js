@@ -67,3 +67,11 @@ test("the old and new HallPass addresses count as the same site", () => {
   assert.equal(pickTab([tab(2, "https://hallpass.goguardian.com/home", 100)], { kind: "hallpass", host: "campus.goguardian.com" }).id, 2);
   assert.equal(pageKind({ url: "https://campus.goguardian.com/home", windowId: 1 }, new Set()), "hallpass");
 });
+
+test("only goguardian.com and its subdomains count, not look-alikes", async () => {
+  const { isGoGuardianHost } = await import("../lib/tabs.js");
+  assert.equal(isGoGuardianHost("campus.goguardian.com"), true);
+  assert.equal(isGoGuardianHost("goguardian.com"), true);
+  assert.equal(isGoGuardianHost("evilgoguardian.com"), false);
+  assert.equal(isGoGuardianHost("goguardian.com.example.com"), false);
+});

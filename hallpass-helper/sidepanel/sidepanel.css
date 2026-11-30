@@ -420,3 +420,11 @@ header h1 {
 .lane .hint {
   margin: 2px 0 0;
 }
+
+.note {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}

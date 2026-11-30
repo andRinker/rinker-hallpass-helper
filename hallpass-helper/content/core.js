@@ -8,7 +8,7 @@
   // double as names (Hall, Page, Mark, Will, May, Grace, ...).
   const UI_WORDS = new Set(
     `a about active add again all am an and any approval approve approved are as at available away
-    back badge bathroom be button by cancel cancelled canceled capacity card cell chip choose clear close
+    back badge bathroom be button by cancel cancelled canceled capacity card cell choose clear close
     comment confirm container counselor create created current dashboard date default delete deny denied
     destination destinations details dialog done dropdown duration edit end ended ending error expired
     field filter for form from full go grade help hide history home icon in input issue item kiosk
