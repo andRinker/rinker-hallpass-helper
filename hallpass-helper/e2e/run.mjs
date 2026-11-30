@@ -110,6 +110,10 @@ try {
   await panel.waitForSelector('#hallpass[data-state="ready"]');
   const panelText = (sel) => panel.textContent(sel);
   const toast = async (re) => until(async () => re.test((await panelText("#toast")) ?? ""), `toast ${re}`);
+  // The setup fold closes itself once setup is done; the lane switch lives inside it.
+  const openSetup = async () => {
+    if (!(await panel.evaluate(() => document.querySelector("#setup").open))) await panel.locator("#setupSummary").click();
+  };
   const clearToast = () => panel.evaluate(() => (document.querySelector("#toast").textContent = ""));
 
   // --- The setup guide says what's open and what to do first ---
@@ -443,6 +447,7 @@ try {
   await home2.goto("https://teacher.goguardian.com/classrooms/active");
   await home2.bringToFront();
   await ctx.serviceWorkers()[0].evaluate(() => chrome.storage.local.set({ outPasses: [], queue: [] }));
+  await openSetup();
   check(await panel.getByLabel("Use HallPass website").isChecked(), "lane: starts on the first way");
   await panel.getByLabel("Use Home screen → Create Pass window").check();
   await until(async () => /^\s*GoGuardian is open/.test((await panelText("#hallpass")) ?? ""), "status says the home screen can open the window");
@@ -455,6 +460,7 @@ try {
   check((await mockPasses(hp)).length === hpBefore, "lane: nothing was made on the HallPass website");
 
   // The lane switch: with HallPass chosen, the status talks only about the HallPass website.
+  await openSetup();
   await panel.getByLabel("Use HallPass website").check();
   await until(async () => /^\s*HallPass is open/.test((await panelText("#hallpass")) ?? ""), "status follows the lane switch");
 
@@ -1140,6 +1146,7 @@ try {
   const brokenMake = { ...fixture.make.hallpass, steps: fixture.make.hallpass.steps.map((st, i) => (i === 0 ? { ...st, target: { ...st.target, name: "No Such Button" } } : st)) };
   await setMacros({ ...fixture, make: { ...fixture.make, hallpass: brokenMake } });
   await sw.evaluate(() => chrome.storage.local.set({ outPasses: [], queue: [], queuePaused: false, queueProblem: "", lastFailureCapture: null }));
+  await openSetup();
   check(!(await panel.getByLabel("If this way gets stuck, try the other way").isChecked()), "fallback: off unless you turn it on");
   await panel.getByLabel("If this way gets stuck, try the other way").check();
   const hpBefore2 = (await mockPasses(hp)).length;
