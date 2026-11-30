@@ -8,7 +8,7 @@
   // double as names (Hall, Page, Mark, Will, May, Grace, ...).
   const UI_WORDS = new Set(
     `a about active add again all am an and any approval approve approved are as at available away
-    back badge bathroom be button by cancel cancelled canceled capacity card cell chip choose clear close
+    back badge bathroom be button by cancel cancelled canceled capacity card cell choose clear close
     comment confirm container counselor create created current dashboard date default delete deny denied
     destination destinations details dialog done dropdown duration edit end ended ending error expired
     field filter for form from full go grade help hide history home icon in input issue item kiosk
@@ -25,7 +25,10 @@
     nav outer overlay picker popover primary result results root sec seconds secondary selected
     sidebar success text timer title toggle tooltip total value warning week wrapper yes
     also ascending auto can currently descending either getting history learn managing notifications range
-    recent recurring release rooms there understanding upcoming user users where`.split(/\s+/),
+    recent recurring release rooms there understanding upcoming user users where
+    alert allowed already blocked blocker blockers cannot checkout conflict cooldown daily exceeded
+    has have join maximum notice past reached restricted self timestamp waitline waitlist waitlisted weekly
+    automatically is month note provide requires resolve shown them these wait`.split(/\s+/),
   );
   HPH.UI_WORDS = UI_WORDS;
 
@@ -130,6 +133,13 @@
       return { ...step, target, ...(value !== undefined && { value }), role };
     });
   };
+
+  // A page address with anything that could be an id or a name taken out: uuids, long codes and numbers become "#".
+  HPH.pathShape = (path) =>
+    String(path ?? "")
+      .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "#")
+      .replace(/[A-Za-z0-9_-]{20,}/g, "#")
+      .replace(/\d+/g, "#");
 
   const quote = (text) => `"${String(text ?? "").slice(0, 60)}"`;
   HPH.stepLabel = (step) => {

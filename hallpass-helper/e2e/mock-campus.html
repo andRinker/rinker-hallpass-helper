@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Campus mock</title>
+    <!-- A page laid out the way lib/builtin.js describes HallPass: used to replay the built-in steps themselves.
+         It is a mirror of what the steps assume, not a copy of the real site. Dev-only; never loaded by the extension. -->
+    <style>
+      body { font: 14px system-ui; margin: 16px; }
+      [role="dialog"] { border: 1px solid #888; padding: 12px; margin: 12px 0; max-width: 420px; }
+      button { margin: 4px; padding: 4px 10px; }
+      [role="option"] { cursor: default; padding: 4px 8px; }
+      [role="option"]:hover { background: #eef; }
+    </style>
+  </head>
+  <body>
+    <div id="page">
+      <h1>Hall Pass</h1>
+      <button type="button" id="newPass">New Pass</button>
+      <h2>Active Passes</h2>
+      <div id="active"></div>
+    </div>
+    <div id="dialogs"></div>
+    <script>
+      const ROSTER = ["Ava Lee", "Sam Cho", "Jordan Miller", "Jordan Martinez"];
+      const ROOMS = ["6th Grade Bathroom", "Nurse", "Library"];
+      const passes = [];
+      const $ = (id) => document.getElementById(id);
+      const beacon = (path, data) => fetch(`/__${path}?${new URLSearchParams(data)}`).catch(() => {});
+      const inWindow = location.pathname.startsWith("/window/");
+      const endName = new URLSearchParams(location.search).get("end");
+
+      function el(tag, props = {}, ...kids) {
+        const n = document.createElement(tag);
+        for (const [k, v] of Object.entries(props)) {
+          if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+          else n.setAttribute(k, v);
+        }
+        n.append(...kids);
+        return n;
+      }
+      const dialog = (label, ...kids) => {
+        $("dialogs").replaceChildren(el("div", { role: "dialog", "aria-label": label }, ...kids));
+        return $("dialogs").firstChild;
+      };
+      const closeAll = () => ($("dialogs").replaceChildren());
+      const closeButton = () => el("button", { type: "button", onclick: () => (inWindow ? window.close() : closeAll()) }, "Close");
+
+      // A dropdown that is a button until opened, then a search box that lists matches only once something is typed.
+      function picker(label, choices, onPick) {
+        const holder = el("div");
+        const button = el("button", { type: "button", role: "combobox" }, label);
+        button.addEventListener("click", () => {
+          if (holder.querySelector("input")) return;
+          const input = el("input", { type: "text", role: "combobox", "aria-label": label });
+          const list = el("div");
+          input.addEventListener("input", () => {
+            const q = input.value.trim().toLowerCase();
+            list.replaceChildren(
+              ...(q ? choices.filter((c) => c.toLowerCase().split(" ").some((w) => w.startsWith(q)) || c.toLowerCase().startsWith(q)) : []).map((c) =>
+                el("div", {
+                  role: "option",
+                  onclick: () => {
+                    onPick(c);
+                    button.textContent = c;
+                    input.remove();
+                    list.remove();
+                  },
+                }, c),
+              ),
+            );
+          });
+          holder.append(input, list);
+        });
+        holder.append(button);
+        return holder;
+      }
+
+      function requestForm() {
+        let student = "";
+        let dest = "";
+        dialog(
+          "Request Pass",
+          picker("Select student", ROSTER, (c) => (student = c)),
+          picker("Select destination room", ROOMS, (c) => (dest = c)),
+          el("button", {
+            type: "submit",
+            onclick: () => {
+              if (!student || !dest) return;
+              passes.push({ student, dest });
+              beacon("made", { student, dest });
+              drawActive();
+              dialog("Pass Details", el("p", {}, "Pass created"), closeButton());
+            },
+          }, "Submit"),
+        );
+      }
+
+      function chooseSite() {
+        let chosen = false;
+        const radio = el("button", { type: "button", role: "radio", "aria-checked": "false" });
+        radio.addEventListener("click", () => {
+          chosen = true;
+          radio.setAttribute("aria-checked", "true");
+        });
+        dialog("Choose a site", radio, el("button", { type: "submit", onclick: () => chosen && requestForm() }, "Select"));
+      }
+
+      function passDetails(student) {
+        dialog(
+          "Pass Details",
+          // The real Pass Details has the student's name at the top, which is how the helper knows it's their pass.
+          el("h2", {}, student),
+          el("p", {}, "Pass in progress"),
+          el("button", {
+            type: "submit",
+            onclick: () => {
+              const i = passes.findIndex((p) => p.student === student);
+              if (i >= 0) passes.splice(i, 1);
+              beacon("ended", { student });
+              drawActive();
+              $("dialogs").firstChild.replaceChildren(el("p", {}, "Pass ended"), closeButton());
+            },
+          }, "End Pass"),
+          closeButton(),
+        );
+      }
+
+      function drawActive() {
+        $("active").replaceChildren(...passes.map((p) => el("button", { type: "button", onclick: () => passDetails(p.student) }, `${p.student}`)));
+      }
+
+      $("newPass").addEventListener("click", requestForm);
+      if (inWindow) {
+        $("page").hidden = true;
+        if (endName) passDetails(endName);
+        else chooseSite();
+      }
+    </script>
+  </body>
+</html>

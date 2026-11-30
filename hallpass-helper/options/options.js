@@ -64,13 +64,14 @@ async function save() {
     destinations: lines($("destinations").value),
     maxOut,
     autoEndMinutes,
+    hideNamesInNotifications: $("hideNames").checked,
     rosterText,
     roster: parseRoster(rosterText),
   });
   $("maxOut").value = maxOut;
   $("autoEndMinutes").value = autoEndMinutes;
-  $("saved").hidden = false;
-  setTimeout(() => ($("saved").hidden = true), 2000);
+  $("saved").textContent = "Saved";
+  setTimeout(() => ($("saved").textContent = ""), 2000);
 }
 
 async function load() {
@@ -82,8 +83,30 @@ async function load() {
   $("maxOut").value = s.maxOut;
   $("autoEndMinutes").value = s.autoEndMinutes;
   $("roster").value = s.rosterText;
+  $("hideNames").checked = s.hideNamesInNotifications;
   renderRosterPreview();
 }
+
+// Two presses, so it can't happen by accident.
+let sure = false;
+$("clearStudents").addEventListener("click", async () => {
+  if (!sure) {
+    sure = true;
+    $("clearStudents").textContent = "Press again to clear everything";
+    setTimeout(() => {
+      sure = false;
+      $("clearStudents").textContent = "Clear all saved students";
+    }, 5000);
+    return;
+  }
+  sure = false;
+  await saveSettings({ roster: [], rosterText: "", queue: [], outPasses: [], queueProblem: "" });
+  $("roster").value = "";
+  renderRosterPreview();
+  $("clearStudents").textContent = "Clear all saved students";
+  $("cleared").textContent = "Cleared";
+  setTimeout(() => ($("cleared").textContent = ""), 3000);
+});
 
 $("roster").addEventListener("input", renderRosterPreview);
 $("save").addEventListener("click", save);

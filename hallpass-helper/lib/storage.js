@@ -11,19 +11,29 @@ export const DEFAULTS = {
   roster: [],
   // How many of my students can be out (or waiting in HallPass) at once before the next one is sent.
   maxOut: 1,
+  // Notices that pop up on screen leave out student names unless this is turned off in Settings.
+  hideNamesInNotifications: true,
   // Passes are ended in HallPass after this many minutes.
   autoEndMinutes: 7,
-  // Taught steps: { create: { steps, taughtAt, host }, end: { steps, taughtAt, host } }
+  // The steps for making and ending passes (built in, see lib/builtin.js): { make, endVia, create, end }
   macros: {},
   // Which way passes are made AND ended: "hallpass" or "create" (home screen -> pop-up). Empty: the first one taught.
   lane: "",
+  // On: when the chosen way gets stuck before anything was made or ended, the other way is tried. Off by default.
+  fallback: false,
+  // What the helper did on its last try (no names): { goal, lane, at, ok, notes: [...] }
+  lastRun: null,
+  // Scrubbed snapshot + dry-run report automatically captured the last time the helper got stuck (zero PII).
+  lastFailureCapture: null,
   // Students waiting their turn, in order: [{ id, student, label, destination, addedAt }]
   queue: [],
   queuePaused: false,
   // Why the queue stopped, shown in the side panel until it's resumed.
   queueProblem: "",
-  // Passes the helper made that haven't ended: [{ id, student, label, destination, startedAt, endFailed? }]
+  // Passes the helper made that haven't ended: [{ id, student, label, destination, lane?, status?, startedAt, queuedInHallPassAt?, blockerLabel?, etaText?, endFailed? }]
   outPasses: [],
+  // Students automatically skipped because of a hard HallPass blocker (e.g. daily pass limit): [{ id, student, label, destination, blockers, at }]
+  skippedPasses: [],
 };
 
 export function loadSettings() {

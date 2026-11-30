@@ -1,12 +1,12 @@
 import { HALLPASS_URL, loadSettings, saveSettings } from "../lib/storage.js";
-import { alreadyListed, queueEntry, studentFromText, suggestions } from "../lib/queue.js";
-import { allGoGuardianTabs, capitalize, hostOf } from "../lib/tabs.js";
+import { alreadyListed, isWaitingPass, queueEntry, studentFromText, suggestions } from "../lib/queue.js";
+import { capitalize, hostOf, isGoGuardianHost } from "../lib/tabs.js";
 import { METHODS, SEND_ORDER, chosenLane, endMethods, makeMethods, method, methodPlace, openerPlace } from "../lib/methods.js";
-import { $, askHallPass, hallpassTab, h, toast } from "./shared.js";
+import { $, editLists, hallpassTab, h, toast } from "./shared.js";
 import { installBuiltin } from "../lib/builtin.js";
 import { renderGuide } from "./guide.js";
-import { initTeach, renderTeach } from "./teach.js";
 import { initWhosOut, renderWhosOut } from "./whos-out.js";
+import { initTools, renderFailureCapture } from "./tools.js";
 
 $("version").textContent = chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version;
 
@@ -19,24 +19,37 @@ async function refresh() {
   renderDestinations();
   renderSuggestions();
   renderQueue();
-  renderTeach();
+  renderSkipped();
   renderWhosOut();
+  renderLastRun();
+  renderFailureCapture();
   renderLane();
   renderHallPass();
 }
 
+// The destinations act as one radio group: Tab reaches the chosen one, and the arrow keys move between them.
 function renderDestinations() {
+  const names = settings.destinations;
   $("destinations").replaceChildren(
-    ...settings.destinations.map((name) => {
+    ...names.map((name) => {
       const pill = document.createElement("button");
       pill.type = "button";
       pill.setAttribute("role", "radio");
       pill.textContent = name;
       pill.setAttribute("aria-checked", String(name === destination));
+      pill.tabIndex = name === destination ? 0 : -1;
       pill.addEventListener("click", () => {
         destination = name;
         renderDestinations();
         $("addName").focus();
+      });
+      pill.addEventListener("keydown", (e) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        destination = names[(names.indexOf(name) + step + names.length) % names.length];
+        renderDestinations();
+        [...$("destinations").children].find((b) => b.textContent === destination)?.focus();
       });
       return pill;
     }),
@@ -46,13 +59,12 @@ function renderDestinations() {
 // --- adding to the queue ---
 
 async function add({ student, label }) {
-  const latest = await loadSettings();
-  const where = alreadyListed(latest, student);
-  if (where) {
-    toast(where === "queue" ? `${label} is already in the queue.` : `${label} is already out.`);
+  const result = await editLists({ op: "add", entry: queueEntry({ student, label, destination }) });
+  if (!result?.ok) {
+    if (result?.error === "queue" || result?.error === "out") toast(result.error === "queue" ? `${label} is already in the queue.` : `${label} is already out.`);
+    else toast("Couldn't add that student. Try again.");
     return;
   }
-  await saveSettings({ queue: [...latest.queue, queueEntry({ student, label, destination })] });
   $("addName").value = "";
   renderSuggestions();
   $("addName").focus();
@@ -81,29 +93,21 @@ function queueStatus() {
   const { macros, queue, outPasses, queuePaused, queueProblem, maxOut, autoEndMinutes } = settings;
   if (queueProblem) return { text: queueProblem, problem: true };
   if (queuePaused) return { text: "Paused. No one is sent until you resume." };
-  if (!makeMethods(macros)[chosenLane(settings)]) return { text: "Teach the helper to make a pass first. Students wait here until then." };
+  if (!makeMethods(macros)[chosenLane(settings)]) return { text: "The helper has no steps for the way you picked. Switch ways, or update the helper." };
   const pace = maxOut === 1 ? "one at a time" : `${maxOut} at a time`;
   if (!queue.length) return { text: `Add students and the helper sends them to HallPass ${pace}.` };
   if (outPasses.length < maxOut) return { text: `Sending ${queue[0].label}…` };
   const waitingOn =
-    maxOut === 1 ? `${outPasses[0].label} is back or their ${autoEndMinutes} minutes are up` : "a spot opens";
+    maxOut === 1
+      ? isWaitingPass(outPasses[0])
+        ? `${outPasses[0].label}'s waiting pass finishes`
+        : `${outPasses[0].label} is back or their ${autoEndMinutes} minutes are up`
+      : "a spot opens";
   return { text: `${queue[0].label} goes next, when ${waitingOn}.` };
 }
 
-async function move(id, by) {
-  const { queue } = await loadSettings();
-  const i = queue.findIndex((e) => e.id === id);
-  const j = i + by;
-  if (i < 0 || j < 0 || j >= queue.length) return;
-  const next = [...queue];
-  [next[i], next[j]] = [next[j], next[i]];
-  await saveSettings({ queue: next });
-}
-
-async function removeFromQueue(id) {
-  const { queue } = await loadSettings();
-  await saveSettings({ queue: queue.filter((e) => e.id !== id) });
-}
+const move = (id, by) => editLists({ op: "move", id, by });
+const removeFromQueue = (id) => editLists({ op: "remove", id });
 
 function renderQueue() {
   const { queue, queuePaused } = settings;
@@ -145,6 +149,65 @@ function renderQueue() {
   );
 }
 
+async function retrySkipped(item) {
+  const result = await editLists({ op: "retry-skipped", id: item.id });
+  if (result?.error === "queue") toast(`${item.label} is already in the queue.`);
+  else if (result?.error === "out") toast(`${item.label} is already out.`);
+  else toast(`Retrying ${item.label}.`);
+}
+
+const dismissSkipped = (id) => editLists({ op: "dismiss-skipped", id });
+
+function renderSkipped() {
+  const list = settings.skippedPasses ?? [];
+  $("skippedBox").hidden = !list.length;
+  $("skippedList").replaceChildren(
+    ...list.map((item) => {
+      const reason = (item.blockers ?? []).join("; ") || "Blocked by HallPass";
+      return h(
+        "li",
+        { class: "skipped-row" },
+        h(
+          "div",
+          { class: "who" },
+          h("strong", {}, item.label),
+          h("span", { class: "skipped-reason" }, item.destination ? `${item.destination} · ${reason}` : reason),
+        ),
+        h("button", { type: "button", onclick: () => retrySkipped(item) }, "Retry"),
+        h(
+          "button",
+          {
+            class: "link remove",
+            type: "button",
+            title: "Dismiss",
+            "aria-label": `Dismiss ${item.label}`,
+            onclick: () => dismissSkipped(item.id),
+          },
+          "×",
+        ),
+      );
+    }),
+  );
+}
+
+$("clearSkipped").addEventListener("click", () => editLists({ op: "clear-skipped" }));
+
+// What the helper did the last time it made or ended a pass: which way it used and what it skipped or cleared.
+function renderLastRun() {
+  const run = settings.lastRun;
+  $("lastRun").hidden = !run;
+  if (!run) return;
+  const what = run.goal === "make" ? "making a pass" : "ending a pass";
+  const minutes = Math.max(0, Math.round((Date.now() - run.at) / 60000));
+  const result = run.ok
+    ? "worked"
+    : run.reason === "blocked-hard"
+      ? "skipped (blocked by HallPass)"
+      : `stuck at step ${run.step ?? "?"}${run.label ? ` (${run.label})` : ""}`;
+  $("lastRunSummary").textContent = `Last try, ${what}: ${result}${run.routes > 1 ? `, way ${run.route} of ${run.routes}` : ""}, ${minutes < 1 ? "just now" : `${minutes} min ago`}`;
+  $("lastRunNotes").replaceChildren(...(run.notes?.length ? run.notes : ["Nothing needed skipping or clearing."]).map((n) => h("li", {}, n)));
+}
+
 $("pause").addEventListener("click", async () => {
   const { queuePaused } = await loadSettings();
   await saveSettings(queuePaused ? { queuePaused: false, queueProblem: "" } : { queuePaused: true });
@@ -164,9 +227,15 @@ function renderLane() {
       input.checked = lane === m.kind;
       input.addEventListener("change", () => saveSettings({ lane: m.kind, queueProblem: "" }));
       const missing = [made[m.kind] ? null : "making", ended[m.kind] ? null : "ending"].filter(Boolean);
-      return h("label", {}, input, ` ${m.short}`, missing.length ? h("div", { class: "hint" }, `Not taught yet: ${missing.join(" and ")}`) : null);
+      return h("label", {}, input, ` ${m.short}`, missing.length ? h("div", { class: "hint" }, `No steps for ${missing.join(" and ")} yet`) : null);
     }),
-    h("p", { class: "hint" }, "The helper uses only this way and never switches by itself."),
+    (() => {
+      const box = h("input", { type: "checkbox", "aria-label": "If this way gets stuck, try the other way" });
+      box.checked = !!settings.fallback;
+      box.addEventListener("change", () => saveSettings({ fallback: box.checked }));
+      return h("label", { class: "fallback" }, box, " If this way gets stuck before anything is made, try the other way");
+    })(),
+    h("p", { class: "hint" }, settings.fallback ? "The helper uses this way first and only tries the other when it's stuck." : "The helper uses only this way and never switches by itself."),
   );
 }
 
@@ -202,7 +271,7 @@ async function renderHallPass() {
     stale: `Reload ${best?.name} so the helper can see it.`,
     // The Create Pass window can only be opened from the GoGuardian home screen, so there's no button for it.
     closed: names.length
-      ? `${names.length > 1 ? `None of ${names.join(", ")} is` : `${capitalize(best.name)} isn't`} open. ${pages.some((p) => p.kind === "create") ? "Open the GoGuardian home screen or a taught page. " : ""}The queue waits until one is.`
+      ? `${names.length > 1 ? `None of ${names.join(", ")} is` : `${capitalize(best.name)} isn't`} open. ${pages.some((p) => p.kind === "create") ? "Open the GoGuardian home screen or HallPass. " : ""}The queue waits until one is.`
       : "HallPass isn't open. The queue waits until it is.",
   };
   const target = state === "stale" ? best : openable[0];
@@ -210,30 +279,22 @@ async function renderHallPass() {
   $("hallpass").querySelector(".text").textContent = messages[state];
   $("openHallpass").hidden = state === "ready" || !target;
   $("openHallpass").textContent = state === "stale" ? "Reload it" : `Open ${target?.name ?? "HallPass"}`;
-  renderGuide(settings, $("teach").dataset.mode === "recording");
+  renderGuide(settings, false);
+  await renderWindowNote(best);
 }
 
-// Outlines every open GoGuardian tab, pop-up windows included. A pop-up (like the Create Pass window)
-// has no side panel of its own, so open it, then click the button here in the main window.
-async function showOutline() {
-  const tabs = await allGoGuardianTabs();
-  const parts = [];
-  for (const tab of tabs) {
-    const result = await chrome.tabs.sendMessage(tab.id, { type: "outline" }).catch(() => null);
-    const win = await chrome.windows.get(tab.windowId).catch(() => null);
-    const kind = win?.type === "popup" ? "pop-up window" : "browser window";
-    parts.push({ head: `${hostOf(tab.url)} (${kind}${tab.active ? ", showing" : ", in the background"})`, text: result?.ok ? result.text : null });
+// While the helper clicks through HallPass it brings that tab forward for a moment. Alone in its own window,
+// nothing the teacher is showing changes; sharing a window with other tabs, a projector would show HallPass.
+async function renderWindowNote(best) {
+  let shared = false;
+  if (best?.state === "ready" && best.tab) {
+    const [win, tabs] = await Promise.all([
+      chrome.windows.get(best.tab.windowId).catch(() => null),
+      chrome.tabs.query({ windowId: best.tab.windowId }).catch(() => []),
+    ]);
+    shared = win?.type === "normal" && tabs.length > 1;
   }
-  if (!parts.some((p) => p.text)) {
-    toast(tabs.length ? "Reload your GoGuardian tabs first." : "Open HallPass first.");
-    return;
-  }
-  const text =
-    parts.length === 1
-      ? parts[0].text
-      : parts.map((p, i) => `===== Page ${i + 1} of ${parts.length}: ${p.head} =====\n${p.text ?? "(the helper can't read this page. Reload it.)"}`).join("\n\n");
-  $("outlineText").value = text;
-  $("outlineBox").hidden = false;
+  $("windowNote").hidden = !shared;
 }
 
 $("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
@@ -248,17 +309,10 @@ $("openHallpass").addEventListener("click", async () => {
     chrome.tabs.create({ url: host ? `https://${host}/` : HALLPASS_URL, pinned: true });
   }
 });
-$("outlineButton").addEventListener("click", showOutline);
-
-$("closeOutline").addEventListener("click", () => ($("outlineBox").hidden = true));
-$("copyOutline").addEventListener("click", async () => {
-  await navigator.clipboard.writeText($("outlineText").value);
-  toast("Copied. Paste it into your chat with Claude.");
-});
 
 chrome.storage.onChanged.addListener(refresh);
 chrome.tabs.onRemoved.addListener(renderHallPass);
-chrome.tabs.onUpdated.addListener((_id, info) => info.status === "complete" && renderHallPass());
+chrome.tabs.onUpdated.addListener((_id, info, tab) => info.status === "complete" && isGoGuardianHost(hostOf(tab.url)) && renderHallPass());
 setInterval(() => {
   renderWhosOut();
   renderHallPass();
@@ -268,5 +322,5 @@ await installBuiltin();
 settings = await loadSettings();
 const getSettings = () => settings;
 initWhosOut(getSettings);
-initTeach(getSettings);
+await initTools(getSettings);
 refresh();

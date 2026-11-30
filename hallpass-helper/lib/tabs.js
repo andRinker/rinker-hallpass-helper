@@ -7,9 +7,13 @@ export const HALLPASS_HOST = "campus.goguardian.com";
 const HALLPASS_HOSTS = [HALLPASS_HOST, "hallpass.goguardian.com"];
 export const isHallpassHost = (host) => HALLPASS_HOSTS.includes(host);
 const sameSite = (a, b) => a === b || (isHallpassHost(a) && isHallpassHost(b));
-export const GOGUARDIAN_TABS = "https://*.goguardian.com/*";
+// The pages the helper works on: HallPass, the home screen, and the Create Pass window (on the old HallPass address).
+export const GOGUARDIAN_TABS = ["https://campus.goguardian.com/*", "https://teacher.goguardian.com/*", "https://hallpass.goguardian.com/*"];
 
 const MARKETING_HOST = "www.goguardian.com";
+
+// goguardian.com or any address under it, but not look-alikes such as evilgoguardian.com.
+export const isGoGuardianHost = (host) => host === "goguardian.com" || host.endsWith(".goguardian.com");
 
 export const hostOf = (url) => {
   try {
@@ -33,7 +37,7 @@ export const siteName = (place) => {
 };
 
 export const appTabs = (tabs) =>
-  tabs.filter((t) => hostOf(t.url).endsWith("goguardian.com") && hostOf(t.url) !== MARKETING_HOST);
+  tabs.filter((t) => isGoGuardianHost(hostOf(t.url)) && hostOf(t.url) !== MARKETING_HOST);
 
 // The most recently used GoGuardian tab. With a place, only a tab that fits it counts, so taught
 // steps are never tried on a site or window they weren't taught in. `preferPopup` (used when

@@ -16,7 +16,10 @@
 
       <section class="card">
         <h2>You</h2>
-        <p class="hint">Type these exactly as HallPass shows them, so they can be filled in for you.</p>
+        <p class="hint">
+          Destinations are typed into HallPass for you, so write them exactly as HallPass shows them. School, name and
+          room are optional: they only help hide names when you copy a page outline.
+        </p>
         <label for="school">School</label>
         <input id="school" type="text" placeholder="Middle School South" />
         <label for="teacherName">Your name</label>
@@ -41,6 +44,15 @@
       </section>
 
       <section class="card">
+        <h2>Notices</h2>
+        <label class="check"><input id="hideNames" type="checkbox" /> Leave student names out of pop-up notices</label>
+        <p class="hint">
+          Notices appear on your screen, which students may be able to see. With this on, a notice says "A pass ended"
+          instead of naming the student.
+        </p>
+      </section>
+
+      <section class="card">
         <h2>My students</h2>
         <p class="hint">
           One student per line, "First Last" or "Last, First". These are the names the side panel suggests as you
@@ -48,11 +60,17 @@
         </p>
         <textarea id="roster" rows="12" placeholder="Period 1&#10;Jordan Miller&#10;Martinez, Jordan&#10;&#10;Period 2&#10;Ava Lee"></textarea>
         <div id="rosterPreview" class="preview"></div>
+        <p class="hint">
+          Class lists, the queue and who is out are saved in this browser only. Clearing them also stops the helper
+          from ending passes that are out, so end those in HallPass first.
+        </p>
+        <button id="clearStudents" type="button">Clear all saved students</button>
+        <span id="cleared" class="saved" role="status"></span>
       </section>
 
       <footer>
         <button id="save" class="primary" type="button">Save</button>
-        <span id="saved" class="saved" hidden>Saved</span>
+        <span id="saved" class="saved" role="status"></span>
       </footer>
     </main>
 

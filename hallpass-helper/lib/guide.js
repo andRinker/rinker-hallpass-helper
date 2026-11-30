@@ -17,7 +17,7 @@ const NEEDED = { hallpass: ["hallpass"], create: ["home"] };
 // pages: { hallpass, home, create }, each "closed" | "stale" | "ready".
 
 export function guide({ settings, pages }) {
-  const { macros = {}, destinations = [], school = "", teacherName = "", queue = [], outPasses = [] } = settings;
+  const { destinations = [], queue = [], outPasses = [] } = settings;
   const lane = chosenLane(settings);
   const needed = PAGES.filter((p) => NEEDED[lane].includes(p.key));
   const seen = needed.filter((p) => pages[p.key] !== "closed");
@@ -38,11 +38,11 @@ export function guide({ settings, pages }) {
     {
       id: "settings",
       title: "Fill in Settings",
-      done: destinations.length > 0 && Boolean(school || teacherName),
+      done: destinations.length > 0,
       lines: [
         "Click Settings at the top.",
-        "Type your school, your name, your room and your destinations exactly as GoGuardian shows them.",
-        "Add your class lists too if you'd like name suggestions.",
+        "Type your destinations exactly as GoGuardian shows them. The helper types them into HallPass for you.",
+        "Add your class lists too if you'd like name suggestions. School, name and room are optional.",
       ],
     },
     {
