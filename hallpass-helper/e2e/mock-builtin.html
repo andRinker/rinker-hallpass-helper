@@ -20,16 +20,46 @@
     <button class="b inline-flex items-center justify-center whitespace-nowrap" id="newPass" type="button">New Pass</button>
     <h2>Active Passes</h2>
     <ul id="list"></ul>
+    <div id="tbl"></div>
     <div id="host"></div>
     <script>
       const SCHOOL = ["Jordan Miller", "Ava Lee", "Sam Cho", "Priya Shah"];
       const DESTS = ["Bathroom", "Nurse", "Library"];
-      const state = (window.__mock = { passes: [], seq: 1, log: [] });
+      const state = (window.__mock = { passes: [], seq: 1, log: [], view: "grid" });
       const $ = (s, r = document) => r.querySelector(s);
       const BTN = "b inline-flex items-center justify-center whitespace-nowrap";
 
+      // The Table view of the real page: each row has the student's name as plain text and a View button (no button
+      // is named after the student).
+      function renderTable() {
+        const table = document.createElement("table");
+        const body = document.createElement("tbody");
+        for (const pass of state.passes) {
+          const tr = document.createElement("tr");
+          tr.className = "border-b";
+          const name = document.createElement("td");
+          name.innerHTML = "<div><span></span></div>";
+          name.querySelector("span").textContent = pass.student;
+          const dest = document.createElement("td");
+          dest.textContent = pass.dest;
+          const act = document.createElement("td");
+          const view = document.createElement("button");
+          view.type = "button";
+          view.className = BTN;
+          view.textContent = "View";
+          view.addEventListener("click", () => openDetails(pass));
+          act.append(view);
+          tr.append(name, dest, act);
+          body.append(tr);
+        }
+        table.append(body);
+        $("#tbl").replaceChildren(table);
+      }
+
       function renderList() {
         $("#list").innerHTML = "";
+        $("#tbl").innerHTML = "";
+        if (state.view === "table") return renderTable();
         for (const pass of state.passes) {
           const li = document.createElement("li");
           const btn = document.createElement("button");

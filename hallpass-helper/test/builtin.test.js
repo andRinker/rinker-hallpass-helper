@@ -62,3 +62,12 @@ test("student and destination boxes are both typed into before picking", () => {
     }
   }
 });
+
+test("ending in the Table view clicks that row's View button, then End Pass", () => {
+  const table = BUILTIN_MACROS.endVia.hallpass.alternates[1].steps;
+  assert.equal(table[0].target.name, "View");
+  assert.equal(table[0].target.near, "{student}");
+  // End Pass is required here (not optional), so a miss is reported instead of looking like success.
+  assert.ok(!table[1].optional && table[1].commit && table[1].target.name === "End Pass");
+  assert.equal(table[1].target.near, "{student}");
+});

@@ -69,7 +69,8 @@ const makeWindow = popup(
 
 // Ending a pass on the HallPass site has two ways, and the helper looks at the screen to pick one:
 //  - the student's pass box or card already shows an End Pass button right there: click it;
-//  - otherwise: click the student's button, then End Pass (and Close) inside Pass Details when they show up.
+//  - otherwise: click the student's button, then End Pass (and Close) inside Pass Details when they show up;
+//  - in the Table view (a row with the name as text and a View button): click that row's View, then End Pass.
 const END_PASS = { classes: BUTTON, name: "End Pass", role: "button", tag: "button" };
 const CLOSE = { classes: BUTTON, name: "Close", role: "button", tag: "button" };
 const PASS_DETAILS_CLOSE = { ...CLOSE, context: "Pass Details", requireContext: true };
@@ -82,6 +83,15 @@ const endHallpass = hallpassSite(
       steps: [
         step("click", "student", { classes: BUTTON, name: "{student}", role: "button", tag: "button" }),
         optional(step("click", "fixed", { ...END_PASS, context: "Pass Details", requireContext: true, near: "{student}" }, undefined, { commit: true })),
+        optional(step("click", "fixed", PASS_DETAILS_CLOSE)),
+      ],
+    },
+    // The Table view has no button named after the student: each row has the name as plain text and a View button.
+    // View opens Pass Details, which must show End Pass (not optional here, so a miss is reported, not hidden).
+    {
+      steps: [
+        step("click", "fixed", { classes: BUTTON, name: "View", role: "button", tag: "button", near: "{student}" }),
+        step("click", "fixed", { ...END_PASS, context: "Pass Details", requireContext: true, near: "{student}" }, undefined, { commit: true }),
         optional(step("click", "fixed", PASS_DETAILS_CLOSE)),
       ],
     },
