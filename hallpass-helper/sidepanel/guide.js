@@ -1,10 +1,13 @@
 // The setup guide card: shows which GoGuardian pages the helper can see and the next step to do.
 import { guide } from "../lib/guide.js";
+import { METHODS, chosenLane } from "../lib/methods.js";
 import { allGoGuardianTabs, pageKind, popupWindowIds } from "../lib/tabs.js";
 import { $, h } from "./shared.js";
 
 const PAGE_STATE = { ready: "✓ Helper can see it", stale: "Reload it so the helper can see it", closed: "Not open", off: "Asleep: not the way you picked" };
 let expanded = null; // null: follow the setup progress. true/false: the teacher chose.
+let lastComplete = null;
+let wired = false;
 
 async function scanPages() {
   const pages = { hallpass: "closed", home: "closed", create: "closed" };
@@ -25,7 +28,17 @@ export async function renderGuide(settings, teaching) {
   const ticket = ++latest;
   const g = guide({ settings, pages: await scanPages(), teaching });
   if (ticket !== latest) return; // a newer render started while this one was looking at the pages
-  const open = expanded ?? !g.complete;
+  const setup = $("setup");
+  // Open while setting up, fold away once it's done. Once the teacher opens or closes it, that sticks.
+  if (!wired) {
+    wired = true;
+    // The click lands before the panel flips, so the teacher's choice is the opposite of how it is now.
+    setup.querySelector("summary").addEventListener("click", () => (expanded = !setup.open));
+  }
+  if (expanded === null && g.complete !== lastComplete) setup.open = !g.complete;
+  lastComplete = g.complete;
+  const way = METHODS.find((m) => m.kind === chosenLane(settings))?.short;
+  $("setupSummary").textContent = g.complete ? `Setup and help${way ? ` · ${way}` : ""}` : `Getting set up (${g.doneCount} of ${g.steps.length})`;
 
   const body = h(
     "div",
@@ -63,13 +76,5 @@ export async function renderGuide(settings, teaching) {
     ),
   );
 
-  const details = h(
-    "details",
-    { class: "guide-card", open: open ? true : undefined },
-    h("summary", {}, g.complete ? "Help and setup guide" : `Getting set up (${g.doneCount} of ${g.steps.length})`),
-    body,
-  );
-  // The click lands before the panel flips, so the teacher's choice is the opposite of how it is now.
-  details.querySelector("summary").addEventListener("click", () => (expanded = !details.open));
-  $("guide").replaceChildren(details);
+  $("guide").replaceChildren(body);
 }
