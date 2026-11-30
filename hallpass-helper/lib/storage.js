@@ -25,13 +25,17 @@ export const DEFAULTS = {
   siteMap: { screens: {}, edges: {} },
   // What the helper did on its last try (no names): { goal, lane, at, ok, notes: [...] }
   lastRun: null,
+  // Scrubbed snapshot + dry-run report automatically captured the last time the helper got stuck (zero PII).
+  lastFailureCapture: null,
   // Students waiting their turn, in order: [{ id, student, label, destination, addedAt }]
   queue: [],
   queuePaused: false,
   // Why the queue stopped, shown in the side panel until it's resumed.
   queueProblem: "",
-  // Passes the helper made that haven't ended: [{ id, student, label, destination, startedAt, endFailed? }]
+  // Passes the helper made that haven't ended: [{ id, student, label, destination, lane?, status?, startedAt, queuedInHallPassAt?, blockerLabel?, etaText?, endFailed? }]
   outPasses: [],
+  // Students automatically skipped because of a hard HallPass blocker (e.g. daily pass limit): [{ id, student, label, destination, blockers, at }]
+  skippedPasses: [],
 };
 
 export function loadSettings() {

@@ -1,12 +1,13 @@
 import { HALLPASS_URL, loadSettings, saveSettings } from "../lib/storage.js";
-import { alreadyListed, queueEntry, studentFromText, suggestions } from "../lib/queue.js";
-import { allGoGuardianTabs, capitalize, hostOf } from "../lib/tabs.js";
+import { alreadyListed, isWaitingPass, queueEntry, studentFromText, suggestions } from "../lib/queue.js";
+import { capitalize } from "../lib/tabs.js";
 import { METHODS, SEND_ORDER, chosenLane, endMethods, makeMethods, method, methodPlace, openerPlace } from "../lib/methods.js";
-import { $, askHallPass, hallpassTab, h, toast } from "./shared.js";
+import { $, hallpassTab, h, toast } from "./shared.js";
 import { installBuiltin } from "../lib/builtin.js";
 import { renderGuide } from "./guide.js";
 import { initWatch, renderWatch } from "./watch.js";
 import { initWhosOut, renderWhosOut } from "./whos-out.js";
+import { initTools, renderFailureCapture } from "./tools.js";
 
 $("version").textContent = chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version;
 
@@ -19,9 +20,11 @@ async function refresh() {
   renderDestinations();
   renderSuggestions();
   renderQueue();
+  renderSkipped();
   renderWatch();
   renderWhosOut();
   renderLastRun();
+  renderFailureCapture();
   renderLane();
   renderHallPass();
 }
@@ -87,7 +90,11 @@ function queueStatus() {
   if (!queue.length) return { text: `Add students and the helper sends them to HallPass ${pace}.` };
   if (outPasses.length < maxOut) return { text: `Sending ${queue[0].label}…` };
   const waitingOn =
-    maxOut === 1 ? `${outPasses[0].label} is back or their ${autoEndMinutes} minutes are up` : "a spot opens";
+    maxOut === 1
+      ? isWaitingPass(outPasses[0])
+        ? `${outPasses[0].label}'s waiting pass finishes`
+        : `${outPasses[0].label} is back or their ${autoEndMinutes} minutes are up`
+      : "a spot opens";
   return { text: `${queue[0].label} goes next, when ${waitingOn}.` };
 }
 
@@ -146,6 +153,59 @@ function renderQueue() {
   );
 }
 
+async function retrySkipped(item) {
+  const latest = await loadSettings();
+  const nextSkipped = (latest.skippedPasses ?? []).filter((x) => x.id !== item.id);
+  const where = alreadyListed(latest, item.student);
+  if (where) {
+    await saveSettings({ skippedPasses: nextSkipped });
+    toast(where === "queue" ? `${item.label} is already in the queue.` : `${item.label} is already out.`);
+    return;
+  }
+  const entry = queueEntry({ student: item.student, label: item.label, destination: item.destination });
+  await saveSettings({ skippedPasses: nextSkipped, queue: [entry, ...latest.queue] });
+  toast(`Retrying ${item.label}.`);
+}
+
+async function dismissSkipped(id) {
+  const latest = await loadSettings();
+  await saveSettings({ skippedPasses: (latest.skippedPasses ?? []).filter((x) => x.id !== id) });
+}
+
+function renderSkipped() {
+  const list = settings.skippedPasses ?? [];
+  $("skippedBox").hidden = !list.length;
+  $("skippedList").replaceChildren(
+    ...list.map((item) => {
+      const reason = (item.blockers ?? []).join("; ") || "Blocked by HallPass";
+      return h(
+        "li",
+        { class: "skipped-row" },
+        h(
+          "div",
+          { class: "who" },
+          h("strong", {}, item.label),
+          h("span", { class: "skipped-reason" }, item.destination ? `${item.destination} · ${reason}` : reason),
+        ),
+        h("button", { type: "button", onclick: () => retrySkipped(item) }, "Retry"),
+        h(
+          "button",
+          {
+            class: "link remove",
+            type: "button",
+            title: "Dismiss",
+            "aria-label": `Dismiss ${item.label}`,
+            onclick: () => dismissSkipped(item.id),
+          },
+          "×",
+        ),
+      );
+    }),
+  );
+}
+
+$("clearSkipped").addEventListener("click", () => saveSettings({ skippedPasses: [] }));
+
 // What the helper did the last time it made or ended a pass: which way it used and what it skipped or cleared.
 function renderLastRun() {
   const run = settings.lastRun;
@@ -153,7 +213,11 @@ function renderLastRun() {
   if (!run) return;
   const what = run.goal === "make" ? "making a pass" : "ending a pass";
   const minutes = Math.max(0, Math.round((Date.now() - run.at) / 60000));
-  const result = run.ok ? "worked" : `stuck at step ${run.step ?? "?"}${run.label ? ` (${run.label})` : ""}`;
+  const result = run.ok
+    ? "worked"
+    : run.reason === "blocked-hard"
+      ? "skipped (blocked by HallPass)"
+      : `stuck at step ${run.step ?? "?"}${run.label ? ` (${run.label})` : ""}`;
   $("lastRunSummary").textContent = `Last try, ${what}: ${result}${run.routes > 1 ? `, way ${run.route} of ${run.routes}` : ""}, ${minutes < 1 ? "just now" : `${minutes} min ago`}`;
   $("lastRunNotes").replaceChildren(...(run.notes?.length ? run.notes : ["Nothing needed skipping or clearing."]).map((n) => h("li", {}, n)));
 }
@@ -232,29 +296,6 @@ async function renderHallPass() {
   renderGuide(settings, $("teach").dataset.mode === "watching");
 }
 
-// Outlines every open GoGuardian tab, pop-up windows included. A pop-up (like the Create Pass window)
-// has no side panel of its own, so open it, then click the button here in the main window.
-async function showOutline() {
-  const tabs = await allGoGuardianTabs();
-  const parts = [];
-  for (const tab of tabs) {
-    const result = await chrome.tabs.sendMessage(tab.id, { type: "outline" }).catch(() => null);
-    const win = await chrome.windows.get(tab.windowId).catch(() => null);
-    const kind = win?.type === "popup" ? "pop-up window" : "browser window";
-    parts.push({ head: `${hostOf(tab.url)} (${kind}${tab.active ? ", showing" : ", in the background"})`, text: result?.ok ? result.text : null });
-  }
-  if (!parts.some((p) => p.text)) {
-    toast(tabs.length ? "Reload your GoGuardian tabs first." : "Open HallPass first.");
-    return;
-  }
-  const text =
-    parts.length === 1
-      ? parts[0].text
-      : parts.map((p, i) => `===== Page ${i + 1} of ${parts.length}: ${p.head} =====\n${p.text ?? "(the helper can't read this page. Reload it.)"}`).join("\n\n");
-  $("outlineText").value = text;
-  $("outlineBox").hidden = false;
-}
-
 $("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
 // Reloads or opens the same site the status line is talking about: the one the steps were taught on.
 $("openHallpass").addEventListener("click", async () => {
@@ -266,13 +307,6 @@ $("openHallpass").addEventListener("click", async () => {
     const host = page?.kind === "create" ? page.openerHost : page?.place.host;
     chrome.tabs.create({ url: host ? `https://${host}/` : HALLPASS_URL, pinned: true });
   }
-});
-$("outlineButton").addEventListener("click", showOutline);
-
-$("closeOutline").addEventListener("click", () => ($("outlineBox").hidden = true));
-$("copyOutline").addEventListener("click", async () => {
-  await navigator.clipboard.writeText($("outlineText").value);
-  toast("Copied. Paste it into your chat with Claude.");
 });
 
 chrome.storage.onChanged.addListener(refresh);
@@ -288,4 +322,5 @@ settings = await loadSettings();
 const getSettings = () => settings;
 initWhosOut(getSettings);
 initWatch(getSettings);
+await initTools(getSettings);
 refresh();
