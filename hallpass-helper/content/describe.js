@@ -93,6 +93,9 @@
   // The row of a list the element sits in: the nearest ancestor that has look-alike siblings (same tag and
   // classes) and holds more than the element's own text. null when it isn't in a list of rows.
   const rowOf = (el) => {
+    // A table row is always the row, however short its text is.
+    const tableRow = el.closest("tr, [role=row]");
+    if (tableRow && tableRow !== el) return tableRow;
     const own = (el.innerText ?? "").length;
     let node = el;
     for (let i = 0; node.parentElement && node !== document.body && i < 12; i++, node = node.parentElement) {
