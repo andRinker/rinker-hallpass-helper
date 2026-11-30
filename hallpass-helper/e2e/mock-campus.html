@@ -109,6 +109,8 @@
       function passDetails(student) {
         dialog(
           "Pass Details",
+          // The real Pass Details has the student's name at the top, which is how the helper knows it's their pass.
+          el("h2", {}, student),
           el("p", {}, "Pass in progress"),
           el("button", {
             type: "submit",

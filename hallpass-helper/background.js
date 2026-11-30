@@ -2,10 +2,11 @@
 // and ends each pass once its time is up. Everything that clicks through HallPass runs here,
 // one thing at a time, so the queue, the timers and the Back button never trip over each other.
 import { loadSettings, saveSettings } from "./lib/storage.js";
-import { capitalize, goGuardianTab, isGoGuardianHost, hostOf, siteName } from "./lib/tabs.js";
+import { capitalize, goGuardianTab, allGoGuardianTabs, hostOf, isGoGuardianHost, popupWindowIds, siteName } from "./lib/tabs.js";
 import { installBuiltin } from "./lib/builtin.js";
-import { END_ORDER, SEND_ORDER, chosenLane, endMethods, kindOfMacro, makeMethods, method, methodPlace, openerPlace } from "./lib/methods.js";
-import { applyEdit, dueToEnd, endsAt, nextToSend } from "./lib/queue.js";
+import { END_ORDER, METHODS, SEND_ORDER, chosenLane, endMethods, kindOfMacro, makeMethods, method, methodPlace, openerPlace } from "./lib/methods.js";
+import { applyEdit, dueToEnd, endsAt, isWaitingPass, nextToSend, reconcilePasses } from "./lib/queue.js";
+import { addFrame, emptyRecording } from "./lib/bundle.js";
 
 const WATCHED = ["queue", "queuePaused", "outPasses", "maxOut", "autoEndMinutes", "macros"];
 
@@ -20,23 +21,113 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 chrome.runtime.onStartup.addListener(setup);
 chrome.alarms.onAlarm.addListener(() => sync());
-chrome.storage.onChanged.addListener((changes) => {
-  if (WATCHED.some((k) => k in changes)) sync();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && WATCHED.some((k) => k in changes)) sync();
 });
 // Opening or reloading HallPass may be what the queue was waiting for.
 chrome.tabs.onUpdated.addListener((_id, info, tab) => {
   if (info.status === "complete" && isGoGuardianHost(hostOf(tab.url))) sync();
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   let work;
   if (msg?.type === "end-now") work = serial(() => endPass(msg.id, { manual: true }));
   // The side panel asks for changes to the queue and the Out now list here, so they never collide with the helper's own saves.
   else if (msg?.type === "queue-edit") work = withStorage(() => editLists(msg.edit));
-  else return false;
+  else if (msg?.type === "hallpass-state-changed") {
+    // Only the GoGuardian pages themselves send this.
+    if (!sender.tab || !isGoGuardianHost(hostOf(sender.tab.url))) return false;
+    sync();
+    sendResponse({ ok: true });
+    return false;
+  } else if (msg?.type?.startsWith("record-")) {
+    // The name-free session recorder talks to the pages; the side panel's own messages come without a tab.
+    work = recordMessage(msg, sender);
+  } else return false;
   work.then(sendResponse, (err) => sendResponse({ ok: false, reason: String(err) }));
   return true;
 });
+
+// --- Scrubbed Flight Recorder: multi-frame session bundle stored only in memory (chrome.storage.session) ---
+
+const RECORD_KEY = "recording";
+const getRecording = async () => (await chrome.storage.session.get({ [RECORD_KEY]: emptyRecording() }))[RECORD_KEY];
+let recordChain = Promise.resolve();
+function changeRecording(fn) {
+  return (recordChain = recordChain.catch(() => {}).then(async () => {
+    const state = await getRecording();
+    const next = await fn(state);
+    if (next && next !== state) await chrome.storage.session.set({ [RECORD_KEY]: next });
+    return next ?? state;
+  }));
+}
+
+async function recordConfig(isPopup) {
+  const s = await loadSettings();
+  return {
+    isPopup: !!isPopup,
+    roster: s.roster,
+    forbidden: [
+      { value: s.school, replacement: "Sample School" },
+      { value: s.teacherName, replacement: "Sample Teacher" },
+      { value: s.origin, replacement: "Room 101" },
+    ],
+    macros: s.macros,
+    lane: s.lane,
+    outPasses: s.outPasses,
+    queue: s.queue,
+    destinations: s.destinations,
+  };
+}
+
+async function recordMessage(msg, sender) {
+  if (msg.type === "record-frame") {
+    if (!msg.frame?.html) return { ok: false };
+    await changeRecording((state) => addFrame(state, msg.frame));
+    return { ok: true };
+  }
+  if (msg.type === "record-hello") {
+    const state = await getRecording();
+    if (!state.active) return { active: false };
+    const popups = await popupWindowIds();
+    const isPopup = !!(sender.tab && popups.has(sender.tab.windowId));
+    return { active: true, settings: await recordConfig(isPopup) };
+  }
+  if (msg.type === "record-begin") {
+    await changeRecording(() => ({ ...emptyRecording(), active: true, startedAt: Date.now() }));
+    const popups = await popupWindowIds();
+    const tabs = await allGoGuardianTabs();
+    for (const tab of tabs) {
+      const cfg = await recordConfig(popups.has(tab.windowId));
+      chrome.tabs.sendMessage(tab.id, { type: "record-start", ...cfg }).catch(() => {});
+    }
+    return { ok: true, tabs: tabs.length };
+  }
+  if (msg.type === "record-info") {
+    const s = await getRecording();
+    return {
+      ok: true,
+      active: s.active,
+      count: s.frames.length,
+      dropped: s.dropped ?? 0,
+      pages: [...new Set(s.frames.map((f) => f.meta?.host).filter(Boolean))],
+      frames: s.active ? undefined : s.frames,
+    };
+  }
+  if (msg.type === "record-end") {
+    for (const tab of await allGoGuardianTabs()) {
+      chrome.tabs.sendMessage(tab.id, { type: "record-stop" }).catch(() => {});
+    }
+    await new Promise((r) => setTimeout(r, 350));
+    const done = await changeRecording((state) => ({ ...state, active: false }));
+    return { ok: true, frames: done.frames ?? [], dropped: done.dropped ?? 0 };
+  }
+  if (msg.type === "record-clear") {
+    await changeRecording(() => emptyRecording());
+    return { ok: true };
+  }
+  return { ok: false };
+}
 
 // --- one thing at a time ---
 
@@ -65,8 +156,40 @@ function sync() {
   });
 }
 
+// Silently checks campus.goguardian.com (never steals tab focus) to promote waiting passes to Active
+// and clear passes that were ended or rejected directly in HallPass.
+async function reconcileHallPass(s) {
+  if (!s.outPasses?.length) return s;
+  const tab = await goGuardianTab({ kind: "hallpass" });
+  if (!tab) return s;
+  const screen = await chrome.tabs
+    .sendMessage(tab.id, {
+      type: "read-passes",
+      passes: s.outPasses.map(({ id, student }) => ({ id, student })),
+    })
+    .catch(() => null);
+  if (!screen?.ok || !screen.supported) return s;
+  // Worked out against the lists as they are right now, so a × pressed meanwhile isn't undone.
+  const res = await withStorage(async () => {
+    const latest = await loadSettings();
+    const out = reconcilePasses(latest.outPasses, screen, { now: Date.now(), lane: chosenLane(latest) });
+    if (out.changed) await saveSettings({ outPasses: out.outPasses });
+    return out;
+  });
+  if (!res.changed) return s;
+  for (const p of res.promoted) {
+    notify("Pass active", `${p.label}'s pass is now active. ${s.autoEndMinutes}-minute timer started.`, `A pass is now active. ${s.autoEndMinutes}-minute timer started.`);
+  }
+  for (const p of res.cleared) {
+    const what = isWaitingPass(p) ? "waiting pass was cleared" : "pass ended";
+    notify("Pass cleared", `${p.label}'s ${what} in HallPass.`, `A ${what} in HallPass.`);
+  }
+  return loadSettings();
+}
+
 async function look() {
   let s = await loadSettings();
+  s = await reconcileHallPass(s);
   await armEndAlarms(s);
   // End first, so a pass that's up frees its spot before the next student goes.
   for (const pass of dueToEnd(s)) await endPass(pass.id);
@@ -78,10 +201,12 @@ async function look() {
   else if (!next && !s.queuePaused && s.queueProblem) await saveSettings({ queueProblem: "" });
 }
 
-// One alarm per open pass, at the moment its time is up.
+// One alarm per active open pass, at the moment its time is up. Waiting passes hold their timer until Active.
 async function armEndAlarms({ outPasses, autoEndMinutes }) {
   const wanted = new Map(
-    outPasses.filter((p) => !p.endFailed).map((p) => [`end:${p.id}`, endsAt(p, autoEndMinutes)]),
+    outPasses
+      .filter((p) => !p.endFailed && !isWaitingPass(p))
+      .map((p) => [`end:${p.id}`, endsAt(p, autoEndMinutes)]),
   );
   const existing = (await chrome.alarms.getAll()).filter((a) => a.name.startsWith("end:"));
   const current = new Set();
@@ -117,7 +242,7 @@ function stuckText(result, name) {
     case "ambiguous":
       return "More than one student or button in HallPass matches, so the helper can't tell which is meant.";
     case "stuck":
-      return `Got stuck at step ${result.step} (${result.label}). GoGuardian may have changed that page. Copy the page outline for Claude.`;
+      return `Got stuck at step ${result.step} (${result.label})${result.routes > 1 ? `, even after trying the other ${result.routes - 1 === 1 ? "way" : "ways"}` : ""}. GoGuardian may have changed that page. Copy the page outline for Claude.`;
     case "not-taught":
     case "no-end-macro":
       return "The helper doesn't have steps for that. Update the helper, or copy the page outline for Claude.";
@@ -183,69 +308,198 @@ async function openCreateWindow(homeTab, name, message) {
   return { ok: false, why: `${capitalize(name)} didn't open after clicking Create Pass.` };
 }
 
-async function send(entry) {
-  const settings = await loadSettings();
-  // Only the chosen lane is used: the helper never moves to the other way by itself.
-  const lane = chosenLane(settings);
-  const methods = pick(makeMethods(settings.macros), lane);
-  if (!methods[lane]) {
-    await saveSettings({ queueProblem: `The helper doesn't have steps for ${method(lane).name}. Switch to the other way, or update the helper.` });
-    return;
+// What the helper did on its last try, for the side panel and the page outline: no names, only the steps.
+async function saveRun(goal, lane, result) {
+  const notes = (result?.notes ?? []).slice(0, 12);
+  await saveSettings({
+    lastRun: {
+      goal,
+      lane,
+      at: Date.now(),
+      ok: !!result?.ok,
+      ...(result?.reason ? { reason: result.reason, step: result.step, label: result.label } : {}),
+      ...(result?.routes > 1 ? { route: result.route, routes: result.routes } : {}),
+      notes,
+    },
+  });
+}
+
+// Automatically freezes one strictly scrubbed snapshot + dry-run report when a run gets stuck or ambiguous,
+// so the teacher can grab the exact failure state later without interrupting class. Only stored if verifyClean passes.
+async function captureFailure(tab, { goal, lane, result }) {
+  if (!tab?.id || !result || result.ok) return;
+  try {
+    const popups = await popupWindowIds();
+    const isPopup = popups.has(tab.windowId);
+    const trigger = `Auto-captured on ${goal} failure (${result.reason ?? "error"}${result.step ? ` at step ${result.step}` : ""})`;
+    const res = await chrome.tabs.sendMessage(tab.id, { type: "capture-failure", isPopup, trigger }).catch(() => null);
+    if (!res?.ok || !res.frame?.audit?.clean) return;
+    await saveSettings({
+      lastFailureCapture: {
+        at: Date.now(),
+        goal,
+        lane,
+        reason: result.reason ?? "stuck",
+        step: result.step ?? null,
+        label: result.label ?? "",
+        frame: res.frame,
+      },
+    });
+  } catch {
+    // Best-effort diagnostic capture; never interfere with queue handling.
   }
+}
+
+// The other ways, for when "try the other way if this one gets stuck" is switched on.
+const lanesToTry = (settings, lane) => (settings.fallback ? [lane, ...METHODS.map((m) => m.kind).filter((k) => k !== lane)] : [lane]);
+
+// One go at sending `entry` through one way. Resolves { status: "sent" | "blocked-hard" | "later" | "unavailable" | "failed", ... }.
+async function sendVia(entry, settings, lane) {
+  const methods = pick(makeMethods(settings.macros), lane);
+  if (!methods[lane]) return { status: "unavailable", why: `The helper doesn't have steps for ${method(lane).name}. Switch to the other way, or update the helper.` };
   const found = await openMethod(methods);
   if (!found.tab && !found.opener) {
-    const problem = found.stale
+    const why = found.stale
       ? `Reload ${found.stale.name} so ${entry.label} can go.`
       : `Open ${found.taught.map((k) => method(k).where.split(",")[0]).join(" or ")} so ${entry.label} can go.`;
-    await saveSettings({ queueProblem: problem });
-    return;
+    return { status: "unavailable", why };
   }
   const { name, kind } = found;
   let tab = found.tab;
   if (found.opener) {
     const opened = await openCreateWindow(found.opener, name, { which: "make" });
-    if (!opened.ok) {
-      await saveSettings({ queuePaused: true, queueProblem: `${entry.label} wasn't sent. ${opened.why}` });
-      notify("Queue paused", `${entry.label} wasn't sent. ${opened.why}`, `A student wasn't sent. ${opened.why}`);
-      return;
-    }
+    if (!opened.ok) return { status: "failed", why: opened.why };
     tab = opened.tab;
   }
   let result = await inTab(tab, { type: "make-pass", method: kind, student: entry.student, destination: entry.destination });
   // The Create Pass window may close itself once the pass is made, which cuts the reply off. A window that's
   // gone after no reply means it finished (a stuck step would have left it open).
   if (!result && kind === "create" && (await readyTab({ kind: "create" })).state === "closed") result = { ok: true };
-  if (TRY_LATER.has(result?.reason)) return;
+  if (TRY_LATER.has(result?.reason)) return { status: "later" };
   if (!result) {
     // No answer at all: the page may have finished the pass and then redrawn. Sending again could make a second one.
-    const note = `${name} didn't answer, so ${entry.label} may or may not have a pass. Check HallPass. If they have one, take them out of the queue, then Resume.`;
-    await saveSettings({ queuePaused: true, queueProblem: note });
-    notify("Queue paused", note, "HallPass didn't answer, so a pass may or may not have been made. Check HallPass.");
+    return {
+      status: "failed",
+      why: `${name} didn't answer, so ${entry.label} may or may not have a pass. Check HallPass. If they have one, take them out of the queue, then Resume.`,
+      plain: "HallPass didn't answer, so a pass may or may not have been made. Check HallPass.",
+      noAnswer: true,
+      retryable: false,
+    };
+  }
+  await saveRun("make", kind, result);
+  if (result?.reason === "blocked-hard") {
+    return {
+      status: "blocked-hard",
+      blockers: result.blockers?.length ? result.blockers : ["Blocked by HallPass"],
+      autoBlockers: result.autoBlockers ?? [],
+      rejected: !!result.rejected,
+    };
+  }
+  if (!result?.ok) {
+    await captureFailure(tab, { goal: "make", lane: kind, result });
+    // Only a clean "stuck" is safe to try another way after. No reply, or two matching students, is not.
+    return { status: "failed", why: stuckText(result, name), retryable: result?.reason === "stuck" };
+  }
+  return {
+    status: "sent",
+    lane: kind,
+    passStatus: result.passStatus === "waiting" ? "waiting" : "active",
+    blockers: result.blockers ?? [],
+    etaText: result.etaText ?? "",
+  };
+}
+
+const sameStudentKey = (s) => `${s?.first ?? ""} ${s?.last ?? ""}`.trim().toLowerCase();
+
+async function send(entry) {
+  const settings = await loadSettings();
+  // Normally only the chosen way is used. With the fallback switch on, a way that gets stuck (before anything
+  // was made) hands over to the other one.
+  const lane = chosenLane(settings);
+  const outs = [];
+  for (const kind of lanesToTry(settings, lane)) {
+    const out = await sendVia(entry, settings, kind);
+    if (out.status === "later") return;
+    if (out.status === "blocked-hard") {
+      const remaining = await withStorage(async () => {
+        const s = await loadSettings();
+        const rest = s.queue.filter((e) => e.id !== entry.id);
+        const key = sameStudentKey(entry.student);
+        const skipped = [
+          {
+            id: entry.id,
+            student: entry.student,
+            label: entry.label,
+            destination: entry.destination,
+            blockers: out.blockers,
+            autoBlockers: out.autoBlockers ?? [],
+            at: Date.now(),
+          },
+          ...(s.skippedPasses ?? []).filter((x) => sameStudentKey(x.student) !== key),
+        ].slice(0, 12);
+        await saveSettings({ queue: rest, skippedPasses: skipped, queueProblem: "" });
+        return rest;
+      });
+      const why = out.blockers[0] || "Blocked by HallPass";
+      const nextNote = remaining[0] ? ` Sending ${remaining[0].label} next.` : "";
+      notify("Skipped student", `${entry.label}: ${why}.${nextNote}`, `A student was skipped because HallPass blocked the pass.${remaining[0] ? " Sending the next one." : ""} Open the side panel for details.`);
+      return;
+    }
+    if (out.status === "sent") {
+      const now = Date.now();
+      const key = sameStudentKey(entry.student);
+      const waiting = out.passStatus === "waiting";
+      const passRecord = waiting
+        ? {
+            id: entry.id,
+            student: entry.student,
+            label: entry.label,
+            destination: entry.destination,
+            lane: out.lane,
+            status: "waiting",
+            startedAt: null,
+            queuedInHallPassAt: now,
+            blockerLabel: out.blockers?.[0] || "Destination room is at capacity",
+            etaText: out.etaText || "",
+          }
+        : {
+            id: entry.id,
+            student: entry.student,
+            label: entry.label,
+            destination: entry.destination,
+            lane: out.lane,
+            status: "active",
+            startedAt: now,
+          };
+      await withStorage(async () => {
+        const s = await loadSettings();
+        await saveSettings({
+          queue: s.queue.filter((e) => e.id !== entry.id),
+          skippedPasses: (s.skippedPasses ?? []).filter((x) => sameStudentKey(x.student) !== key),
+          outPasses: [...s.outPasses, passRecord],
+          queueProblem: "",
+        });
+      });
+      if (waiting) {
+        notify(
+          "Waiting for room",
+          `${entry.label} is in HallPass's waitline (${passRecord.blockerLabel}). The ${settings.autoEndMinutes}-minute timer starts when active.`,
+          `A pass is in HallPass's waitline. The ${settings.autoEndMinutes}-minute timer starts when it's active.`,
+        );
+      }
+      return;
+    }
+    outs.push(out);
+    if (out.status === "failed" && !out.retryable) break;
+  }
+  const failed = outs.find((o) => o.status === "failed");
+  if (!failed) {
+    await saveSettings({ queueProblem: outs[0].why });
     return;
   }
-  if (!result.ok) {
-    const why = stuckText(result, name);
-    await saveSettings({ queuePaused: true, queueProblem: `${entry.label} wasn't sent. ${why}` });
-    notify("Queue paused", `${entry.label} wasn't sent. ${why}`, `A student wasn't sent. ${why}`);
-    return;
-  }
-  await withStorage(async () => {
-    const s = await loadSettings();
-    await saveSettings({
-      queue: s.queue.filter((e) => e.id !== entry.id),
-      outPasses: [
-        ...s.outPasses,
-        {
-          id: entry.id,
-          student: entry.student,
-          label: entry.label,
-          destination: entry.destination,
-          startedAt: Date.now(),
-        },
-      ],
-      queueProblem: "",
-    });
-  });
+  const note = failed.noAnswer ? failed.why : `${entry.label} wasn't sent. ${failed.why}`;
+  await saveSettings({ queuePaused: true, queueProblem: note });
+  notify("Queue paused", note, failed.plain ?? `A student wasn't sent. ${failed.why}`);
 }
 
 const markFailed = (pass, why) =>
@@ -254,60 +508,106 @@ const markFailed = (pass, why) =>
     await saveSettings({ outPasses: outPasses.map((p) => (p.id === pass.id ? { ...p, endFailed: why } : p)) });
   });
 
-// Ends a pass in HallPass. Time's up unless `manual` (the teacher pressed Back).
-async function endPass(id, { manual = false } = {}) {
-  const settings = await loadSettings();
-  const { outPasses, macros, autoEndMinutes } = settings;
-  const pass = outPasses.find((p) => p.id === id);
-  if (!pass) return { ok: true };
-  const lane = chosenLane(settings);
-  const timesUp = `${pass.label}'s ${autoEndMinutes} minutes are up`;
-  const timesUpPlain = `A pass's ${autoEndMinutes} minutes are up`;
-  const methods = pick(endMethods(macros), lane);
+// One go at ending `pass` through one way. Resolves { status: "ended" | "later" | "unavailable" | "failed", why, reason }.
+async function endVia(pass, settings, lane) {
+  const methods = pick(endMethods(settings.macros), lane);
   if (!methods[lane]) {
-    const need = Object.keys(endMethods(macros)).length ? `It only knows how to end a pass the other way. Switch ways.` : "The helper doesn't have steps for ending a pass. Update the helper.";
-    if (!manual) {
-      await markFailed(pass, need);
-      notify("Pass not ended", `${timesUp}. ${need}`, `${timesUpPlain}. ${need}`);
-    }
-    return { ok: false, reason: "no-end-macro" };
+    const need = Object.keys(endMethods(settings.macros)).length ? `It only has steps for ending a pass the other way. Switch ways.` : "The helper doesn't have steps for ending a pass. Update the helper.";
+    return { status: "unavailable", why: need, reason: "no-end-macro" };
   }
   const found = await openMethod(methods, END_ORDER);
   if (!found.tab && !found.opener) {
     const where = found.stale ? found.stale.name : found.taught.map((k) => method(k).where.split(",")[0]).join(" or ");
-    if (!manual) {
-      await markFailed(pass, found.stale ? `Reload ${where}.` : `Open ${where}.`);
-      notify("Pass not ended", `${timesUp}, but ${where} ${found.stale ? "needs a reload" : "isn't open"}. End it by hand.`, `${timesUpPlain}, but ${where} ${found.stale ? "needs a reload" : "isn't open"}. End it by hand.`);
-    }
-    return { ok: false, reason: "closed" };
+    return { status: "unavailable", why: found.stale ? `Reload ${where}.` : `Open ${where}.`, where, stale: !!found.stale, reason: "closed" };
   }
   const { name, kind } = found;
   let tab = found.tab;
   if (found.opener) {
     const opened = await openCreateWindow(found.opener, name, { which: "end", student: pass.student });
-    if (!opened.ok) {
-      await markFailed(pass, opened.why);
-      if (!manual) notify("Pass not ended", `${timesUp}, but the helper couldn't end it. ${opened.why}`, `${timesUpPlain}, but the helper couldn't end it. ${opened.why}`);
-      return { ok: false };
-    }
+    if (!opened.ok) return { status: "failed", why: opened.why };
     tab = opened.tab;
   }
   let result = await inTab(tab, { type: "end-pass", method: kind, student: pass.student });
   // The window may close itself once the pass is ended, which cuts the reply off.
   if (!result && kind === "create" && (await readyTab({ kind: "create" })).state === "closed") result = { ok: true };
-  if (TRY_LATER.has(result?.reason)) return result;
+  if (TRY_LATER.has(result?.reason)) return { status: "later", result };
+  await saveRun("end", kind, result);
   if (!result?.ok) {
-    const why = stuckText(result, name);
-    await markFailed(pass, why);
-    if (!manual) notify("Pass not ended", `${timesUp}, but the helper couldn't end it. ${why}`, `${timesUpPlain}, but the helper couldn't end it. ${why}`);
-    return result ?? { ok: false };
+    // If ending got stuck because the teacher already ended the pass directly in HallPass, treat it as ended cleanly.
+    if (kind === "hallpass" && result?.reason === "stuck" && tab?.id) {
+      const check = await chrome.tabs
+        .sendMessage(tab.id, { type: "read-passes", passes: [{ id: pass.id, student: pass.student }] })
+        .catch(() => null);
+      if (check?.ok && check.supported && !check.filtered && check.states?.[pass.id] === "missing") {
+        return { status: "ended" };
+      }
+    }
+    await captureFailure(tab, { goal: "end", lane: kind, result });
+    return { status: "failed", why: stuckText(result, name), retryable: result?.reason === "stuck", result };
   }
-  await withStorage(async () => {
-    const latest = await loadSettings();
-    await saveSettings({ outPasses: latest.outPasses.filter((p) => p.id !== id) });
-  });
-  if (!manual) notify("Pass ended", `${pass.label}'s pass ended at ${autoEndMinutes} minutes.`, `A pass ended at ${autoEndMinutes} minutes.`);
-  return { ok: true };
+  return { status: "ended" };
+}
+
+// Ends a pass (or cancels a waiting pass) in HallPass. Time's up unless `manual` (the teacher pressed Back/Cancel).
+async function endPass(id, { manual = false } = {}) {
+  const settings = await loadSettings();
+  const { outPasses, autoEndMinutes } = settings;
+  const pass = outPasses.find((p) => p.id === id);
+  if (!pass) return { ok: true };
+
+  // Cancelling a pass that is still in HallPass's "Waiting for Approval" queue uses Reject instead of End Pass.
+  if (isWaitingPass(pass)) {
+    const tab = await goGuardianTab({ kind: "hallpass" });
+    if (!tab) return { ok: false, reason: "closed" };
+    const res = await inTab(tab, { type: "cancel-waiting", student: pass.student });
+    if (TRY_LATER.has(res?.reason)) return res;
+    if (res?.ok) {
+      await withStorage(async () => {
+        const latest = await loadSettings();
+        await saveSettings({ outPasses: latest.outPasses.filter((p) => p.id !== id) });
+      });
+      return { ok: true };
+    }
+    return { ok: false, reason: res?.reason ?? "stuck" };
+  }
+
+  const lane = chosenLane(settings);
+  const timesUp = `${pass.label}'s ${autoEndMinutes} minutes are up`;
+  const timesUpPlain = `A pass's ${autoEndMinutes} minutes are up`;
+  const outs = [];
+  for (const kind of lanesToTry(settings, lane)) {
+    const out = await endVia(pass, settings, kind);
+    if (out.status === "later") return out.result;
+    if (out.status === "ended") {
+      await withStorage(async () => {
+        const latest = await loadSettings();
+        await saveSettings({ outPasses: latest.outPasses.filter((p) => p.id !== id) });
+      });
+      if (!manual) notify("Pass ended", `${pass.label}'s pass ended at ${autoEndMinutes} minutes.`, `A pass ended at ${autoEndMinutes} minutes.`);
+      return { ok: true };
+    }
+    outs.push(out);
+    if (out.status === "failed" && !out.retryable) break;
+  }
+  const failed = outs.find((o) => o.status === "failed");
+  const why = (failed ?? outs[0]).why;
+  if (!failed) {
+    // The page isn't there, or the helper wasn't taught this way: nothing was tried.
+    if (!manual) {
+      await markFailed(pass, why);
+      const first = outs[0];
+      const closed = first.reason === "closed";
+      notify(
+        "Pass not ended",
+        closed ? `${timesUp}, but ${first.where} ${first.stale ? "needs a reload" : "isn't open"}. End it by hand.` : `${timesUp}. ${why}`,
+        closed ? `${timesUpPlain}, but ${first.where} ${first.stale ? "needs a reload" : "isn't open"}. End it by hand.` : `${timesUpPlain}. ${why}`,
+      );
+    }
+    return { ok: false, reason: outs[0].reason };
+  }
+  await markFailed(pass, why);
+  if (!manual) notify("Pass not ended", `${timesUp}, but the helper couldn't end it. ${why}`, `${timesUpPlain}, but the helper couldn't end it. ${why}`);
+  return failed.result ?? { ok: false };
 }
 
 // Notices pop up on the teacher's screen, which may be on a projector, so by default they leave out student names.

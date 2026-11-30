@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "HallPass Helper",
-  "version": "0.4.5",
-  "version_name": "0.4.5 stable",
+  "version": "0.5.0",
+  "version_name": "0.5.0 stable",
   "description": "Sends your students to GoGuardian Hall Pass one at a time and ends passes on time. Not made by or affiliated with GoGuardian.",
   "permissions": [
     "storage",
@@ -45,9 +45,14 @@
       ],
       "js": [
         "content/core.js",
+        "content/scrub.js",
         "content/describe.js",
+        "content/state.js",
         "content/replay.js",
         "content/outline.js",
+        "content/snapshot.js",
+        "content/diagnose.js",
+        "content/recorder.js",
         "content/hallpass.js"
       ],
       "run_at": "document_idle"
