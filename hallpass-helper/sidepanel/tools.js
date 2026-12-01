@@ -62,11 +62,31 @@ async function tabLabel(tab) {
   };
 }
 
+// The newest automatically captured stuck moment (older saves kept it in lastFailureCapture alone).
+const latestCapture = () => {
+  const s = getSettings();
+  return s?.failureCaptures?.[0] ?? s?.lastFailureCapture ?? null;
+};
+
+// Used by the pass history: open or save the snapshot that was taken when a pass failed.
+export function previewCapture(cap) {
+  if (cap?.frame?.html) previewHtmlInTab(cap.frame.html);
+}
+
+export function downloadCapture(cap) {
+  if (!cap?.frame) return;
+  const version = chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version;
+  const json = JSON.stringify(exportBundle({ frames: [cap.frame], helperVersion: version, lane: cap.lane, kind: "failure" }), null, 2);
+  const name = `hallpass-failure-${cap.goal}-${new Date(cap.at).toISOString().slice(0, 10)}.json`;
+  downloadBlob(json, "application/json;charset=utf-8", name);
+  toast(`Saved ${name}.`);
+}
+
 // --- Flight Recorder (multi-frame scrubbed session bundle) ---
 
 function updateDrawerBadge() {
   const badge = $("testingBadge");
-  const failure = getSettings()?.lastFailureCapture;
+  const failure = latestCapture();
   if (recordMode === "recording") {
     badge.textContent = `Recording (${recordFrames.length})`;
     badge.dataset.kind = "recording";
@@ -76,7 +96,8 @@ function updateDrawerBadge() {
     badge.dataset.kind = "ready";
     badge.hidden = false;
   } else if (failure?.frame) {
-    badge.textContent = "1 stuck moment saved";
+    const n = getSettings()?.failureCaptures?.length || 1;
+    badge.textContent = `${n} stuck moment${n === 1 ? "" : "s"} saved`;
     badge.dataset.kind = "alert";
     badge.hidden = false;
   } else {
@@ -211,7 +232,7 @@ function currentBundleJson() {
 // --- Automatic Failure Capture card ---
 
 export function renderFailureCapture() {
-  const cap = getSettings()?.lastFailureCapture;
+  const cap = latestCapture();
   const has = !!cap?.frame?.html;
   $("failureCard").hidden = !has;
   $("reviewFailureLink").hidden = !has;
@@ -392,24 +413,12 @@ export async function initTools(settingsGetter) {
     $("failureCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
   });
   $("previewFailure").addEventListener("click", () => {
-    const html = getSettings()?.lastFailureCapture?.frame?.html;
+    const html = latestCapture()?.frame?.html;
     if (html) previewHtmlInTab(html);
   });
-  $("downloadFailure").addEventListener("click", () => {
-    const cap = getSettings()?.lastFailureCapture;
-    if (!cap?.frame) return;
-    const version = chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version;
-    const json = JSON.stringify(
-      exportBundle({ frames: [cap.frame], helperVersion: version, lane: cap.lane, kind: "failure" }),
-      null,
-      2,
-    );
-    const name = `hallpass-failure-${cap.goal}-${new Date(cap.at).toISOString().slice(0, 10)}.json`;
-    downloadBlob(json, "application/json;charset=utf-8", name);
-    toast(`Saved ${name}.`);
-  });
+  $("downloadFailure").addEventListener("click", () => downloadCapture(latestCapture()));
   $("clearFailure").addEventListener("click", async () => {
-    await saveSettings({ lastFailureCapture: null });
+    await saveSettings({ lastFailureCapture: null, failureCaptures: [] });
     toast("Cleared saved failure capture.");
   });
 

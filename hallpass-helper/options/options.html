@@ -37,6 +37,14 @@
         </p>
         <label for="autoEndMinutes">End each pass after this many minutes</label>
         <input id="autoEndMinutes" type="number" min="1" max="60" step="1" class="short" />
+        <div id="destTimes" hidden>
+          <h3>Different time for a destination (optional)</h3>
+          <p class="hint">
+            For example, water shorter than the bathroom. Leave a box empty and that destination uses the time above.
+            These are the destinations you listed under "You".
+          </p>
+          <div id="destTimeRows" class="dest-times"></div>
+        </div>
         <p class="hint">HallPass has to be open in Chrome for the helper to end passes and send the next student.</p>
       </section>
 

@@ -13,6 +13,9 @@ export const DEFAULTS = {
   maxOut: 1,
   // Passes are ended in HallPass after this many minutes.
   autoEndMinutes: 7,
+  // Own time for some destinations, e.g. { "water": 3 }. Keys are the destination in lower case.
+  // A destination not listed here uses autoEndMinutes.
+  endMinutesByDestination: {},
   // Taught steps: { create: { steps, taughtAt, host }, end: { steps, taughtAt, host } }
   macros: {},
   // Which way passes are made AND ended: "hallpass" or "create" (home screen -> pop-up). Empty: the first one taught.
@@ -27,6 +30,11 @@ export const DEFAULTS = {
   lastRun: null,
   // Scrubbed snapshot + dry-run report automatically captured the last time the helper got stuck (zero PII).
   lastFailureCapture: null,
+  // The last few automatically captured stuck moments, newest first (each { id, at, goal, lane, reason, step, label, frame }).
+  // Pass history rows point at these by id.
+  failureCaptures: [],
+  // What happened to each pass, newest first (no more than 100): [{ id, at, kind, ok, label, destination, why?, minutes?, by?, captureId?, captureNote? }]
+  passHistory: [],
   // Students waiting their turn, in order: [{ id, student, label, destination, addedAt }]
   queue: [],
   queuePaused: false,

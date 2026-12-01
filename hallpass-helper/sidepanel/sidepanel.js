@@ -1,5 +1,5 @@
 import { HALLPASS_URL, loadSettings, saveSettings } from "../lib/storage.js";
-import { alreadyListed, isWaitingPass, queueEntry, studentFromText, suggestions } from "../lib/queue.js";
+import { alreadyListed, isWaitingPass, minutesFor, queueEntry, studentFromText, suggestions } from "../lib/queue.js";
 import { capitalize } from "../lib/tabs.js";
 import { METHODS, SEND_ORDER, chosenLane, endMethods, makeMethods, method, methodPlace, openerPlace } from "../lib/methods.js";
 import { $, hallpassTab, h, toast } from "./shared.js";
@@ -8,6 +8,7 @@ import { renderGuide } from "./guide.js";
 import { initWatch, renderWatch } from "./watch.js";
 import { initWhosOut, renderWhosOut } from "./whos-out.js";
 import { initTools, renderFailureCapture } from "./tools.js";
+import { initHistory, renderHistory } from "./history.js";
 
 $("version").textContent = chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version;
 
@@ -23,6 +24,7 @@ async function refresh() {
   renderSkipped();
   renderWatch();
   renderWhosOut();
+  renderHistory();
   renderLastRun();
   renderFailureCapture();
   renderLane();
@@ -82,7 +84,7 @@ $("addForm").addEventListener("submit", (e) => {
 // --- the queue itself ---
 
 function queueStatus() {
-  const { macros, queue, outPasses, queuePaused, queueProblem, maxOut, autoEndMinutes } = settings;
+  const { macros, queue, outPasses, queuePaused, queueProblem, maxOut } = settings;
   if (queueProblem) return { text: queueProblem, problem: true };
   if (queuePaused) return { text: "Paused. No one is sent until you resume." };
   if (!makeMethods(macros)[chosenLane(settings)]) return { text: "Teach the helper to make a pass first. Students wait here until then." };
@@ -93,7 +95,7 @@ function queueStatus() {
     maxOut === 1
       ? isWaitingPass(outPasses[0])
         ? `${outPasses[0].label}'s waiting pass finishes`
-        : `${outPasses[0].label} is back or their ${autoEndMinutes} minutes are up`
+        : `${outPasses[0].label} is back or their ${minutesFor(settings, outPasses[0])} minutes are up`
       : "a spot opens";
   return { text: `${queue[0].label} goes next, when ${waitingOn}.` };
 }
@@ -321,6 +323,7 @@ await installBuiltin();
 settings = await loadSettings();
 const getSettings = () => settings;
 initWhosOut(getSettings);
+initHistory(getSettings);
 initWatch(getSettings);
 await initTools(getSettings);
 refresh();

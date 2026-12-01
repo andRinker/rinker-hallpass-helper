@@ -189,11 +189,32 @@ try {
       await chrome.storage.local.set({ outPasses: outPasses.map((p) => ({ ...p, startedAt: Date.now() - m * 60000 })) });
     }, minutes);
   await outIs("Ava L.");
-  await backdate(8);
-  await until(async () => (await mockPasses()).join() === "Moore:Nurse", "Ava ended at 7 minutes, Jordan Mo. sent", 30000);
-  check(true, "auto-end: ended after 7 minutes and sent the next student");
+  // Settings page: each destination gets its own time box; Library gets 3 minutes, the rest keep the usual 7.
+  const rosterBefore = (await storage("roster")).roster;
+  const opts = await ctx.newPage();
+  watch(opts, "options");
+  await opts.goto(`${base}/options/options.html`);
+  await opts.waitForSelector("#destTimeRows .dest-time");
+  const rowNames = await opts.$$eval("#destTimeRows .dest-time", (rows) => rows.map((r) => r.firstChild.textContent));
+  check(JSON.stringify(rowNames) === JSON.stringify(["6th Grade Bathroom", "Nurse", "Library"]), "destination times: a row for each destination", JSON.stringify(rowNames));
+  check((await opts.getAttribute('[aria-label="Minutes for Library"]', "placeholder")) === "7", "destination times: empty box shows the usual time");
+  await opts.fill('[aria-label="Minutes for Library"]', "3");
+  await opts.click("#save");
+  await until(async () => (await storage("endMinutesByDestination")).endMinutesByDestination?.library === 3, "Library's own time saved");
+  check(Object.keys((await storage("endMinutesByDestination")).endMinutesByDestination).join() === "library", "destination times: only the one set is saved");
+  await opts.close();
+  // Saving the Settings page rewrites the class list from its (empty) box; put the test's roster back.
+  await sw.evaluate((roster) => chrome.storage.local.set({ roster }), rosterBefore);
+  await backdate(4);
+  await until(async () => (await mockPasses()).join() === "Moore:Nurse", "Ava (Library) ended at 3 minutes, Jordan Mo. sent", 30000);
+  check(true, "auto-end: Library's own 3 minutes ended the pass and sent the next student");
   const notes = await sw.evaluate(() => self.__notes);
-  check(notes.some((n) => n.title === "Pass ended" && /Ava L\.'s pass ended at 7 minutes/.test(n.message)), "auto-end: notice says who", JSON.stringify(notes));
+  check(notes.some((n) => n.title === "Pass ended" && /Ava L\.'s pass ended at 3 minutes/.test(n.message)), "auto-end: notice says who and the destination's time", JSON.stringify(notes));
+  await sw.evaluate(() => chrome.storage.local.set({ endMinutesByDestination: {} }));
+  {
+    const hist = (await storage("passHistory")).passHistory ?? [];
+    check(hist.some((e) => e.kind === "made" && e.ok) && hist.some((e) => e.kind === "ended" && e.label === "Ava L." && e.by === "time" && e.minutes >= 3), "history: passes that were made and ended by the timer are listed", JSON.stringify(hist.map((e) => `${e.kind}:${e.label}`)));
+  }
 
   // --- A student the helper can't pick for sure: the queue pauses and says why ---
   await panel.fill("#addName", "sam");
@@ -1145,7 +1166,7 @@ try {
   // The "try the other way" switch: with it on, a way that gets stuck before anything is made hands over to the other one.
   const brokenMake = { ...fixture.make.hallpass, steps: fixture.make.hallpass.steps.map((st, i) => (i === 0 ? { ...st, target: { ...st.target, name: "No Such Button" } } : st)) };
   await setMacros({ ...fixture, make: { ...fixture.make, hallpass: brokenMake } });
-  await sw.evaluate(() => chrome.storage.local.set({ outPasses: [], queue: [], queuePaused: false, queueProblem: "", lastFailureCapture: null }));
+  await sw.evaluate(() => chrome.storage.local.set({ outPasses: [], queue: [], queuePaused: false, queueProblem: "", lastFailureCapture: null, failureCaptures: [], passHistory: [] }));
   await openSetup();
   check(!(await panel.getByLabel("If this way gets stuck, try the other way").isChecked()), "fallback: off unless you turn it on");
   await panel.getByLabel("If this way gets stuck, try the other way").check();
@@ -1159,7 +1180,7 @@ try {
   check(run?.goal === "make" && run.ok === true && run.lane === "create", "last try: remembers which way finished the job", JSON.stringify(run));
 
   // Automatic Failure Capture: brokenMake getting stuck on hallpass automatically saved a clean scrubbed capture.
-  const failCap = (await storage("lastFailureCapture")).lastFailureCapture;
+  const failCap = (await storage("failureCaptures")).failureCaptures?.[0];
   check(
     failCap?.goal === "make" &&
       failCap.reason === "stuck" &&
@@ -1169,6 +1190,82 @@ try {
     "auto-failure capture: automatically saves a clean name-free failure snapshot and shows it in the drawer",
     JSON.stringify({ goal: failCap?.goal, reason: failCap?.reason, clean: failCap?.frame?.audit?.clean }),
   );
+
+  // --- Every kind of failure lands in the pass history, with the helper's explanation and a name-free page snapshot ---
+  {
+    const histKinds = async () => ((await storage("passHistory")).passHistory ?? []);
+    const reset = (extra = {}) =>
+      sw.evaluate((x) => chrome.storage.local.set({ outPasses: [], queue: [], queuePaused: false, queueProblem: "", skippedPasses: [], lane: "hallpass", fallback: false, failureCaptures: [], passHistory: [], ...x }), extra);
+    const patchTabs = (code) => sw.evaluate(`(() => { ${code} })()`);
+    const unpatchTabs = () => sw.evaluate(`(() => { if (self.__orig) { chrome.tabs.sendMessage = self.__orig.send; chrome.tabs.query = self.__orig.query; self.__orig = null; } })()`);
+    const stash = `self.__orig = self.__orig ?? { send: chrome.tabs.sendMessage.bind(chrome.tabs), query: chrome.tabs.query.bind(chrome.tabs) };`;
+    const addPriya = async () => {
+      await panel.fill("#addName", "priya shah");
+      await panel.press("#addName", "Enter");
+    };
+    const goodFixture = { ...fixture };
+
+    // a) The way gets stuck: snapshot kept, listed in the panel with Preview and Download.
+    await reset();
+    await setMacros({ ...fixture, make: { ...fixture.make, hallpass: brokenMake } });
+    await addPriya();
+    await until(async () => (await histKinds()).some((e) => e.kind === "not-made" && e.captureId), "a stuck make is listed with its snapshot", 45000);
+    {
+      const [e] = await histKinds();
+      const caps = (await storage("failureCaptures")).failureCaptures;
+      check(!e.ok && /stuck|couldn't|wasn't sent/i.test(e.why ?? "") && caps?.[0]?.id === e.captureId && caps[0].frame.audit.clean === true && !/\b(Priya|Shah)\b/.test(caps[0].frame.html), "history: a stuck pass is listed with the reason and a clean, name-free page snapshot", JSON.stringify(e));
+      await panel.locator("#history > summary").click().catch(() => {});
+      await until(async () => /Page snapshot kept/.test((await panelText("#historyList")) ?? ""), "the panel row offers the snapshot");
+      check((await panel.locator('#historyList button:text("Preview")').count()) === 1 && (await panel.locator('#historyList button:text("Download")').count()) === 1, "history: the row offers Preview and Download for the snapshot");
+    }
+
+    // b) HallPass doesn't answer at all (no reply): still captured.
+    await reset();
+    await setMacros(goodFixture);
+    await patchTabs(`${stash} chrome.tabs.sendMessage = (id, msg, ...r) => (msg?.type === "make-pass" ? Promise.resolve(undefined) : self.__orig.send(id, msg, ...r));`);
+    await addPriya();
+    await until(async () => (await histKinds()).some((e) => e.kind === "not-made"), "no-answer make is listed", 45000);
+    {
+      const e = (await histKinds()).find((x) => x.kind === "not-made");
+      const cap = (await storage("failureCaptures")).failureCaptures?.find((c) => c.id === e.captureId);
+      check(e.captureId && cap?.reason === "no-answer", "history: a pass HallPass never answered is captured too (no-answer)", JSON.stringify({ e, reason: cap?.reason }));
+    }
+    await unpatchTabs();
+
+    // c) The page can't give a snapshot: the history says so instead of staying silent.
+    await reset();
+    await patchTabs(`${stash} chrome.tabs.sendMessage = (id, msg, ...r) => (msg?.type === "make-pass" || msg?.type === "capture-failure" ? Promise.resolve(undefined) : self.__orig.send(id, msg, ...r));`);
+    await addPriya();
+    await until(async () => (await histKinds()).some((e) => e.kind === "not-made"), "failed make with no snapshot is listed", 45000);
+    {
+      const e = (await histKinds()).find((x) => x.kind === "not-made");
+      check(!e.captureId && /didn't answer the helper's snapshot request/.test(e.captureNote ?? ""), "history: when no snapshot could be taken, the row says why", JSON.stringify(e));
+    }
+    await unpatchTabs();
+
+    // d) The helper itself hits an unexpected error: listed, queue paused, no double pass.
+    await reset();
+    await patchTabs(`${stash} chrome.tabs.query = (q, ...r) => { if (q && q.active === true && q.windowId !== undefined) throw new Error("test boom"); return self.__orig.query(q, ...r); };`);
+    await addPriya();
+    await until(async () => (await histKinds()).some((e) => /unexpected/i.test(e.why ?? "")), "an unexpected error is listed", 45000);
+    check((await storage("queuePaused")).queuePaused === true && (await mockPasses(hp)).every((p) => !/Shah/.test(p)), "history: an unexpected error pauses the queue and is listed with its explanation");
+    await unpatchTabs();
+
+    // e) A pass that was made but can't be ended: not-ended with reason and snapshot, and Back doesn't lose it.
+    await reset();
+    await setMacros(goodFixture);
+    await addPriya();
+    await until(async () => (await histKinds()).some((e) => e.kind === "made"), "a made pass is listed", 45000);
+    await setMacros({ ...fixture, endVia: { ...fixture.endVia, hallpass: { ...fixture.endVia.hallpass, steps: fixture.endVia.hallpass.steps.map((st, i) => (i === 0 ? { ...st, target: { ...st.target, name: "No Such Button" } } : st)) } } });
+    await panel.getByRole("button", { name: "Back" }).click();
+    await until(async () => (await histKinds()).some((e) => e.kind === "not-ended"), "a failed end is listed", 60000);
+    {
+      const e = (await histKinds()).find((x) => x.kind === "not-ended");
+      check(!e.ok && e.why && (e.captureId || e.captureNote), "history: a pass that couldn't be ended is listed with the reason and its snapshot (or why none)", JSON.stringify(e));
+    }
+    await setMacros(goodFixture);
+    await reset();
+  }
 
   check(errors.length === 0, "no console errors", errors.join("\n     "));
 } catch (err) {

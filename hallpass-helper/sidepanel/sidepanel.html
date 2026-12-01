@@ -51,6 +51,16 @@
       <p id="outEmpty" class="hint">Students the helper sends show up here with a timer.</p>
     </section>
 
+    <details id="history" class="history">
+      <summary id="historySummary">Pass history</summary>
+      <div class="row history-tools">
+        <label class="check"><input id="historyProblems" type="checkbox" /> Problems only</label>
+        <button id="clearHistory" class="link" type="button">Clear history</button>
+      </div>
+      <ul id="historyList" class="history-list"></ul>
+      <p id="historyEmpty" class="hint">Each pass the helper makes or ends is listed here, with what went wrong when it didn't work.</p>
+    </details>
+
     <details id="setup" class="setup">
       <summary id="setupSummary">Setup and help</summary>
       <section id="lane" class="lane" aria-label="Which way passes are made and ended"></section>
