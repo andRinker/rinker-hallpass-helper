@@ -31,6 +31,8 @@ export const DEFAULTS = {
   queuePaused: false,
   // Why the queue stopped, shown in the side panel until it's resumed.
   queueProblem: "",
+  // Set once the first student has been sent, so the setup guide keeps step 3 ticked. Not shown anywhere else.
+  sentStudent: false,
   // Passes the helper made that haven't ended: [{ id, student, label, destination, lane?, status?, startedAt, queuedInHallPassAt?, blockerLabel?, etaText?, endFailed? }]
   outPasses: [],
   // What happened to each pass, newest first (no more than 100): [{ id, at, kind, ok, label, destination, why?, minutes?, by? }]
