@@ -2,12 +2,13 @@
 // and ends each pass once its time is up. Everything that clicks through HallPass runs here,
 // one thing at a time, so the queue, the timers and the Back button never trip over each other.
 import { loadSettings, saveSettings } from "./lib/storage.js";
+import { addHistory, historyEntry } from "./lib/history.js";
 import { capitalize, goGuardianTab, hostOf, isGoGuardianHost, siteName } from "./lib/tabs.js";
 import { installBuiltin } from "./lib/builtin.js";
 import { END_ORDER, METHODS, SEND_ORDER, chosenLane, endMethods, kindOfMacro, makeMethods, method, methodPlace, openerPlace } from "./lib/methods.js";
-import { applyEdit, dueToEnd, endsAt, isWaitingPass, nextToSend, reconcilePasses } from "./lib/queue.js";
+import { applyEdit, dueToEnd, endsAt, isWaitingPass, minutesFor, nextToSend, reconcilePasses } from "./lib/queue.js";
 
-const WATCHED = ["queue", "queuePaused", "outPasses", "maxOut", "autoEndMinutes", "macros"];
+const WATCHED = ["queue", "queuePaused", "outPasses", "maxOut", "autoEndMinutes", "endMinutesByDestination", "macros"];
 
 function setup() {
   // Older versions saved a "last stuck moment" capture; it's gone from the panel now, so drop what's left of it.
@@ -32,7 +33,7 @@ chrome.tabs.onUpdated.addListener((_id, info, tab) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   let work;
-  if (msg?.type === "end-now") work = serial(() => endPass(msg.id, { manual: true }));
+  if (msg?.type === "end-now") work = serial(() => endPassSafely(msg.id, { manual: true }));
   // The side panel asks for changes to the queue and the Out now list here, so they never collide with the helper's own saves.
   else if (msg?.type === "queue-edit") work = withStorage(() => editLists(msg.edit));
   else if (msg?.type === "hallpass-state-changed") {
@@ -53,9 +54,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 let storageChain = Promise.resolve();
 const withStorage = (fn) => (storageChain = storageChain.catch(() => {}).then(fn));
 
+// Adds a line to the pass history (what happened to a pass, and why when it didn't work). Never throws.
+const logHistory = (fields) =>
+  withStorage(async () => {
+    const { passHistory = [] } = await loadSettings();
+    await saveSettings({ passHistory: addHistory(passHistory, historyEntry(fields)) });
+  }).catch(() => {});
+
 async function editLists(edit) {
-  const { patch, error } = applyEdit(await loadSettings(), edit);
+  const settings = await loadSettings();
+  const { patch, error } = applyEdit(settings, edit);
   if (patch) await saveSettings(patch);
+  // × on a pass: the teacher says it's already over in HallPass.
+  const cleared = edit?.op === "clear-pass" && !error ? settings.outPasses.find((p) => p.id === edit.id) : null;
+  if (cleared) {
+    const active = !isWaitingPass(cleared);
+    const { passHistory = [] } = await loadSettings();
+    await saveSettings({
+      passHistory: addHistory(passHistory, historyEntry({
+        kind: active ? "ended" : "cancelled",
+        label: cleared.label,
+        destination: cleared.destination,
+        ...(active ? { minutes: Math.round((Date.now() - cleared.startedAt) / 60000) } : {}),
+        by: "hand",
+      })),
+    });
+  }
   return { ok: !error, error };
 }
 
@@ -95,11 +119,17 @@ async function reconcileHallPass(s) {
   });
   if (!res.changed) return s;
   for (const p of res.promoted) {
-    notify("Pass active", `${p.label}'s pass is now active. ${s.autoEndMinutes}-minute timer started.`, `A pass is now active. ${s.autoEndMinutes}-minute timer started.`);
+    const mins = minutesFor(s, p);
+    notify("Pass active", `${p.label}'s pass is now active. ${mins}-minute timer started.`, `A pass is now active. ${mins}-minute timer started.`);
   }
   for (const p of res.cleared) {
     const what = isWaitingPass(p) ? "waiting pass was cleared" : "pass ended";
     notify("Pass cleared", `${p.label}'s ${what} in HallPass.`, `A ${what} in HallPass.`);
+    logHistory(
+      isWaitingPass(p)
+        ? { kind: "cancelled", label: p.label, destination: p.destination, why: "It left HallPass's waiting line (rejected or cancelled in HallPass)." }
+        : { kind: "ended", label: p.label, destination: p.destination, minutes: Math.round((Date.now() - p.startedAt) / 60000), by: "hand" },
+    );
   }
   return loadSettings();
 }
@@ -109,21 +139,22 @@ async function look() {
   s = await reconcileHallPass(s);
   await armEndAlarms(s);
   // End first, so a pass that's up frees its spot before the next student goes.
-  for (const pass of dueToEnd(s)) await endPass(pass.id);
+  for (const pass of dueToEnd(s)) await endPassSafely(pass.id);
   s = await loadSettings();
   s = await saveMethods(s);
   const next = nextToSend(s);
-  if (next && Object.keys(makeMethods(s.macros)).length) await send(next);
+  if (next && Object.keys(makeMethods(s.macros)).length) await sendSafely(next);
   // A note like "Open HallPass so Ava can go" is stale once no one is waiting to go.
   else if (!next && !s.queuePaused && s.queueProblem) await saveSettings({ queueProblem: "" });
 }
 
 // One alarm per active open pass, at the moment its time is up. Waiting passes hold their timer until Active.
-async function armEndAlarms({ outPasses, autoEndMinutes }) {
+async function armEndAlarms(settings) {
+  const { outPasses } = settings;
   const wanted = new Map(
     outPasses
       .filter((p) => !p.endFailed && !isWaitingPass(p))
-      .map((p) => [`end:${p.id}`, endsAt(p, autoEndMinutes)]),
+      .map((p) => [`end:${p.id}`, endsAt(p, minutesFor(settings, p))]),
   );
   const existing = (await chrome.alarms.getAll()).filter((a) => a.name.startsWith("end:"));
   const current = new Set();
@@ -331,6 +362,7 @@ async function send(entry) {
         return rest;
       });
       const why = out.blockers[0] || "Blocked by HallPass";
+      logHistory({ kind: "skipped", label: entry.label, destination: entry.destination, why: `HallPass wouldn't allow it: ${out.blockers.join("; ") || why}.${out.rejected ? " The helper rejected the request in HallPass." : ""}` });
       const nextNote = remaining[0] ? ` Sending ${remaining[0].label} next.` : "";
       notify("Skipped student", `${entry.label}: ${why}.${nextNote}`, `A student was skipped because HallPass blocked the pass.${remaining[0] ? " Sending the next one." : ""} Open the side panel for details.`);
       return;
@@ -370,11 +402,17 @@ async function send(entry) {
           queueProblem: "",
         });
       });
+      logHistory({
+        kind: waiting ? "waiting" : "made",
+        label: entry.label,
+        destination: entry.destination,
+        ...(waiting ? { why: `${passRecord.blockerLabel}. The timer starts when HallPass makes it active.` } : {}),
+      });
       if (waiting) {
         notify(
           "Waiting for room",
-          `${entry.label} is in HallPass's waitline (${passRecord.blockerLabel}). The ${settings.autoEndMinutes}-minute timer starts when active.`,
-          `A pass is in HallPass's waitline. The ${settings.autoEndMinutes}-minute timer starts when it's active.`,
+          `${entry.label} is in HallPass's waitline (${passRecord.blockerLabel}). The ${minutesFor(settings, passRecord)}-minute timer starts when active.`,
+          `A pass is in HallPass's waitline. The ${minutesFor(settings, passRecord)}-minute timer starts when it's active.`,
         );
       }
       return;
@@ -384,11 +422,14 @@ async function send(entry) {
   }
   const failed = outs.find((o) => o.status === "failed");
   if (!failed) {
+    // Nothing was tried (the page isn't open, say). Listed once per problem, not on every look.
+    if (settings.queueProblem !== outs[0].why) logHistory({ kind: "not-made", label: entry.label, destination: entry.destination, why: outs[0].why });
     await saveSettings({ queueProblem: outs[0].why });
     return;
   }
   const note = failed.noAnswer ? failed.why : `${entry.label} wasn't sent. ${failed.why}`;
   await saveSettings({ queuePaused: true, queueProblem: note });
+  logHistory({ kind: "not-made", label: entry.label, destination: entry.destination, why: failed.why });
   notify("Queue paused", note, failed.plain ?? `A student wasn't sent. ${failed.why}`);
 }
 
@@ -437,17 +478,49 @@ async function endVia(pass, settings, lane) {
   return { status: "ended" };
 }
 
+// A surprise error inside the engine must not vanish: it's listed in the history, the queue pauses (so no one is
+// sent twice) or the pass is marked not ended, and the notice says so.
+async function sendSafely(entry) {
+  try {
+    await send(entry);
+  } catch (err) {
+    const why = `Something unexpected went wrong: ${String(err?.message ?? err).slice(0, 160)}. Check HallPass to see if ${entry.label} has a pass.`;
+    await logHistory({ kind: "not-made", label: entry.label, destination: entry.destination, why });
+    await saveSettings({ queuePaused: true, queueProblem: why });
+    notify("Queue paused", why, "The helper hit an unexpected error and paused the queue. Open the side panel for details.");
+  }
+}
+
+async function endPassSafely(id, opts = {}) {
+  try {
+    return await endPass(id, opts);
+  } catch (err) {
+    const pass = (await loadSettings()).outPasses.find((p) => p.id === id);
+    const why = `Something unexpected went wrong: ${String(err?.message ?? err).slice(0, 160)}.`;
+    if (pass) {
+      await markFailed(pass, why);
+      await logHistory({ kind: "not-ended", label: pass.label, destination: pass.destination, why });
+      if (!opts.manual) notify("Pass not ended", `${pass.label}'s pass couldn't be ended. ${why}`, `A pass couldn't be ended. ${why}`);
+    }
+    return { ok: false, reason: "error" };
+  }
+}
+
 // Ends a pass (or cancels a waiting pass) in HallPass. Time's up unless `manual` (the teacher pressed Back/Cancel).
 async function endPass(id, { manual = false } = {}) {
   const settings = await loadSettings();
-  const { outPasses, autoEndMinutes } = settings;
+  const { outPasses } = settings;
   const pass = outPasses.find((p) => p.id === id);
   if (!pass) return { ok: true };
+  const autoEndMinutes = minutesFor(settings, pass);
 
   // Cancelling a pass that is still in HallPass's "Waiting for Approval" queue uses Reject instead of End Pass.
   if (isWaitingPass(pass)) {
     const tab = await goGuardianTab({ kind: "hallpass" });
-    if (!tab) return { ok: false, reason: "closed" };
+    if (!tab) {
+      logHistory({ kind: "not-ended", label: pass.label, destination: pass.destination, why: "The HallPass website wasn't open, so the waiting pass couldn't be cancelled." });
+      return { ok: false, reason: "closed" };
+    }
     const res = await inTab(tab, { type: "cancel-waiting", student: pass.student });
     if (TRY_LATER.has(res?.reason)) return res;
     if (res?.ok) {
@@ -455,8 +528,10 @@ async function endPass(id, { manual = false } = {}) {
         const latest = await loadSettings();
         await saveSettings({ outPasses: latest.outPasses.filter((p) => p.id !== id) });
       });
+      logHistory({ kind: "cancelled", label: pass.label, destination: pass.destination, by: "back" });
       return { ok: true };
     }
+    logHistory({ kind: "not-ended", label: pass.label, destination: pass.destination, why: `Couldn't cancel the waiting pass in HallPass${res?.reason ? ` (${res.reason})` : ""}. Use × in Out now to clear it if you already did it yourself.` });
     return { ok: false, reason: res?.reason ?? "stuck" };
   }
 
@@ -472,6 +547,13 @@ async function endPass(id, { manual = false } = {}) {
         const latest = await loadSettings();
         await saveSettings({ outPasses: latest.outPasses.filter((p) => p.id !== id) });
       });
+      logHistory({
+        kind: "ended",
+        label: pass.label,
+        destination: pass.destination,
+        minutes: Math.round((Date.now() - pass.startedAt) / 60000),
+        by: manual ? "back" : "time",
+      });
       if (!manual) notify("Pass ended", `${pass.label}'s pass ended at ${autoEndMinutes} minutes.`, `A pass ended at ${autoEndMinutes} minutes.`);
       return { ok: true };
     }
@@ -480,6 +562,7 @@ async function endPass(id, { manual = false } = {}) {
   }
   const failed = outs.find((o) => o.status === "failed");
   const why = (failed ?? outs[0]).why;
+  logHistory({ kind: "not-ended", label: pass.label, destination: pass.destination, why: `${manual ? "You pressed Back." : `${autoEndMinutes} minutes were up.`} ${why}` });
   if (!failed) {
     // The page isn't there, or the helper wasn't taught this way: nothing was tried.
     if (!manual) {

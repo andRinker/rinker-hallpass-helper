@@ -15,6 +15,9 @@ export const DEFAULTS = {
   hideNamesInNotifications: true,
   // Passes are ended in HallPass after this many minutes.
   autoEndMinutes: 7,
+  // Own time for some destinations, e.g. { "water": 3 }. Keys are the destination in lower case.
+  // A destination not listed here uses autoEndMinutes.
+  endMinutesByDestination: {},
   // The steps for making and ending passes (built in, see lib/builtin.js): { make, endVia, create, end }
   macros: {},
   // Which way passes are made AND ended: "hallpass" or "create" (home screen -> pop-up). Empty: the first one taught.
@@ -30,6 +33,8 @@ export const DEFAULTS = {
   queueProblem: "",
   // Passes the helper made that haven't ended: [{ id, student, label, destination, lane?, status?, startedAt, queuedInHallPassAt?, blockerLabel?, etaText?, endFailed? }]
   outPasses: [],
+  // What happened to each pass, newest first (no more than 100): [{ id, at, kind, ok, label, destination, why?, minutes?, by? }]
+  passHistory: [],
   // Students automatically skipped because of a hard HallPass blocker (e.g. daily pass limit): [{ id, student, label, destination, blockers, at }]
   skippedPasses: [],
 };
