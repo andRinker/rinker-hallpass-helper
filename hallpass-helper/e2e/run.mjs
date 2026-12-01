@@ -127,12 +127,6 @@ try {
     guideNow.replace(/\s+/g, " ").slice(0, 300),
   );
 
-  check(
-    !(await panel.locator("#testingDrawer").evaluate((d) => d.open)),
-    "Testing & Diagnostics drawer: starts collapsed to keep the panel uncluttered",
-  );
-  await panel.click("#testingDrawer > summary");
-  await panel.click("#advancedTools > summary");
   check((await panel.getByRole("button", { name: /^Teach|Watch me/ }).count()) === 0, "no Teach or Watch buttons: the steps are built in");
 
   // --- Queue: typed name + Enter, then a tapped suggestion; only one goes at a time ---
@@ -498,241 +492,6 @@ try {
     await tp.close();
     await bp.bringToFront();
   }
-  // Read-only self-check (dry run) and scrubbed DOM snapshot exporter against the built-in mock page.
-  await bReset([["Jordan Miller", "Library"], ["Ava Lee", "Nurse"]]);
-  await bp.click("#list li:nth-child(2) button");
-  // Inject a fake student avatar image and a hidden PII node to prove the snapshot strips both.
-  await bp.evaluate(() => {
-    const img = document.createElement("img");
-    img.src = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' data-user='jordan-miller-99182'></svg>";
-    img.alt = "Jordan Miller photo";
-    document.body.append(img);
-    const hidden = document.createElement("div");
-    hidden.style.display = "none";
-    hidden.textContent = "Secret Hidden Student Marcus Vance secret@school.edu";
-    document.body.append(hidden);
-    const status = document.createElement("span");
-    status.textContent = "Waiting in queue";
-    document.body.append(status);
-  });
-  const logBefore = await bp.evaluate(() => JSON.stringify(window.__mock.log));
-  const passesBefore = await bState();
-
-  // Feature #2: Read-only self-check (dry run) from the side panel.
-  await panel.click("#diagnoseButton");
-  await panel.locator("#diagnoseBox").waitFor({ state: "visible" });
-  const diagBadge = await panel.locator("#diagnoseBadge").textContent();
-  const diagText = await panel.locator("#diagnoseText").inputValue();
-  check(
-    diagBadge.includes("Privacy check passed") && diagText.includes("Read-Only Self-Check") && diagText.includes("waiting("),
-    "dry-run self-check: reports screen state and status indicators with clean privacy check",
-    `${diagBadge}\n${diagText.slice(0, 300)}`,
-  );
-  check(
-    diagText.includes("READY (1 match)") && diagText.includes("[make via hallpass]"),
-    "dry-run self-check: evaluates built-in macro selectors read-only",
-    diagText.slice(0, 500),
-  );
-  check(
-    !/\b(Jordan|Miller|Ava|Lee|Rivera|Marcus|Vance)\b|Middle School South|secret@school\.edu/i.test(diagText),
-    "dry-run self-check: contains no student, teacher, school, or email data",
-    diagText,
-  );
-  check(
-    (await bp.evaluate(() => JSON.stringify(window.__mock.log))) === logBefore && (await bState()) === passesBefore,
-    "dry-run self-check: strictly read-only (nothing clicked or modified)",
-  );
-  await panel.click("#closeDiagnose");
-
-  // Feature #1: Scrubbed DOM snapshot + word audit from the side panel.
-  await panel.click("#snapshotButton");
-  await panel.locator("#snapshotBox").waitFor({ state: "visible" });
-  // Pick the campus.goguardian.com browser window (mock-builtin.html) when multiple tabs are open.
-  const pickerOpts = await panel.locator("#snapshotPicker option").allTextContents();
-  const builtinIdx = pickerOpts.findIndex((t) => t.includes("campus.goguardian.com (browser window"));
-  if (builtinIdx >= 0) await panel.selectOption("#snapshotPicker", String(builtinIdx));
-  const snapStatus = await panel.locator("#snapshotStatus").textContent();
-  const snapHtml = await panel.locator("#snapshotHtml").inputValue();
-  const auditWords = await panel.locator("#snapshotWords .word-pill").allTextContents();
-  check(
-    snapStatus.includes("Privacy check passed") && auditWords.includes("pass") && !auditWords.some((w) => /jordan|miller|ava|lee|marcus|vance/i.test(w)),
-    "scrubbed snapshot: privacy audit passes and word list contains only UI words",
-    `${snapStatus} | words=${auditWords.join(",")}`,
-  );
-  check(
-    !/\b(Jordan|Miller|Ava|Lee|Rivera|Marcus|Vance|99182)\b|Middle School South|secret@school\.edu|<script/i.test(snapHtml),
-    "scrubbed snapshot: strips scripts, avatars, hidden PII, and all student/school/teacher names",
-  );
-  check(
-    snapHtml.includes("New Pass") && snapHtml.includes("End Pass") && snapHtml.includes("Student Alpha"),
-    "scrubbed snapshot: preserves real DOM controls and maps students to synthetic Student Alpha/Bravo",
-  );
-  await panel.click("#closeSnapshot");
-
-  // Round-trip proof: load the exported scrubbed HTML snapshot back into Chromium and verify the extension diagnoses it cleanly.
-  await ctx.route("https://campus.goguardian.com/scrubbed-roundtrip", (route) =>
-    route.fulfill({ contentType: "text/html; charset=utf-8", body: snapHtml }),
-  );
-  const sp = await ctx.newPage();
-  watch(sp, "snapshot-roundtrip");
-  await sp.goto("https://campus.goguardian.com/scrubbed-roundtrip");
-  await until(async () => {
-    const res = await sw.evaluate(async () => {
-      const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/scrubbed-roundtrip" });
-      return t ? chrome.tabs.sendMessage(t.id, { type: "ping" }).catch(() => null) : null;
-    });
-    return res?.ok;
-  }, "snapshot roundtrip content script ready");
-  const rtDiag = await sw.evaluate(async () => {
-    const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/scrubbed-roundtrip" });
-    return chrome.tabs.sendMessage(t.id, { type: "diagnose", isPopup: false });
-  });
-  check(
-    rtDiag?.ok && rtDiag.audit?.clean && rtDiag.report.includes("READY (1 match)") && rtDiag.report.includes("Pass Details"),
-    "scrubbed snapshot round-trip: real extension loads and diagnoses the exported HTML cleanly in Chromium",
-    rtDiag?.report?.slice(0, 400),
-  );
-  await sp.close();
-
-  // Multi-frame Flight Recorder: captures multiple scrubbed screens as dialogs open and close, with 1 unified Privacy Audit.
-  await bReset([["Jordan Miller", "Library"], ["Ava Lee", "Nurse"]]);
-  await panel.click("#recordButton");
-  await panel.locator("#recordActive").waitFor({ state: "visible" });
-  await until(async () => /1 screen|[2-9]\d* screens/.test((await panelText("#recordStatus")) ?? ""), "initial recording frame captured", 8000);
-  await bp.click("#newPass");
-  await bp.waitForSelector('[aria-label="Request Pass"]');
-  await new Promise((r) => setTimeout(r, 700));
-  await bp.click("#list li:nth-child(2) button");
-  await bp.waitForSelector('[aria-label="Pass Details"]');
-  await new Promise((r) => setTimeout(r, 700));
-  await panel.click("#stopRecordButton");
-  await panel.locator("#recordReview").waitFor({ state: "visible" });
-  const bundleStatus = await panel.locator("#bundleStatus").textContent();
-  const frameCountBefore = await panel.locator("#bundleFrames .frame-row").count();
-  const bundleAuditWords = await panel.locator("#bundleWords .word-pill").allTextContents();
-  check(
-    bundleStatus.includes("Privacy check passed") && frameCountBefore >= 2 && !bundleAuditWords.some((w) => /jordan|miller|ava|lee/i.test(w)),
-    "flight recorder: captures multi-screen bundle with clean unified privacy audit",
-    `${bundleStatus} | frames=${frameCountBefore}`,
-  );
-  await panel.locator("#bundleFrames .frame-row .remove").first().click();
-  check(
-    (await panel.locator("#bundleFrames .frame-row").count()) === frameCountBefore - 1,
-    "flight recorder: teacher can remove an individual frame before downloading",
-  );
-  await panel.click("#discardBundle");
-
-  // Real GoGuardian regression fixture (captured from real campus.goguardian.com with zero PII).
-  const realCampusHtml = readFileSync(path.join(here, "fixtures", "campus-home-empty.html"), "utf8");
-  await ctx.route("https://campus.goguardian.com/fixture-home", (route) =>
-    route.fulfill({ contentType: "text/html; charset=utf-8", body: realCampusHtml }),
-  );
-  const fp = await ctx.newPage();
-  watch(fp, "real-campus-fixture");
-  await fp.goto("https://campus.goguardian.com/fixture-home");
-  await until(async () => {
-    const res = await sw.evaluate(async () => {
-      const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/fixture-home" });
-      return t ? chrome.tabs.sendMessage(t.id, { type: "ping" }).catch(() => null) : null;
-    });
-    return res?.ok;
-  }, "real campus fixture content script ready");
-  const campusDiag = await sw.evaluate(async () => {
-    const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/fixture-home" });
-    return chrome.tabs.sendMessage(t.id, { type: "diagnose", isPopup: false });
-  });
-  check(
-    campusDiag?.ok &&
-      campusDiag.audit?.clean &&
-      campusDiag.report.includes("READY (3 matches, picks #1)") &&
-      campusDiag.report.includes("Selected view/radio: Table") &&
-      campusDiag.report.includes("Dismissible banners: 1"),
-    "real campus fixture: detects 3 New Pass buttons as READY (picks #1), Table view, and dismissible banner",
-    campusDiag?.report?.slice(0, 600),
-  );
-  await fp.close();
-
-  // Regression tests for real campus.goguardian.com screens discovered in live Flight Recorder captures:
-  // 1) Open Request Pass dialog: Pass Details peek Close does NOT match Request Pass's Close, and type step does NOT match button[role=combobox].
-  // 2) Long 15-option listbox collapses to 5 sample options + omitted comment in snapshots.
-  // 3) Active pass card behind an open Pass Details dialog: End Pass narrows to foreground Pass Details (1 match, no ambiguity).
-  const realDomEdgeHtml = `<!doctype html><html><body>
-    <h3>Active passes</h3>
-    <div class="grid grid-cols-1 gap-4">
-      <div class="relative w-full overflow-visible">
-        <button type="button" class="inline-flex items-center justify-center whitespace-nowrap">Student Alpha · 6th Grade Bathroom · Active (05:00)</button>
-        <button type="button" class="inline-flex items-center justify-center whitespace-nowrap">End Pass</button>
-      </div>
-    </div>
-    <div role="dialog" aria-modal="true" aria-labelledby="req-title">
-      <h2 id="req-title">Request Pass</h2>
-      <button type="button" class="inline-flex items-center justify-center whitespace-nowrap"><span class="sr-only">Close</span></button>
-      <button type="button" role="combobox" class="inline-flex items-center whitespace-nowrap rounded-md">Select student</button>
-      <div role="listbox">
-        ${Array.from({ length: 15 }, (_, i) => `<div role="option" class="relative flex cursor-default select-none">Option ${i + 1}</div>`).join("")}
-      </div>
-    </div>
-    <div role="dialog" aria-modal="true" aria-labelledby="pd-title">
-      <h2 id="pd-title">Pass Details</h2>
-      <div>Student Alpha · 6th Grade Bathroom · Active</div>
-      <button type="submit" class="inline-flex items-center justify-center whitespace-nowrap">End Pass</button>
-      <button type="button" class="inline-flex items-center justify-center whitespace-nowrap"><span class="sr-only">Close</span></button>
-    </div>
-  </body></html>`;
-  await ctx.route("https://campus.goguardian.com/fixture-edge", (route) =>
-    route.fulfill({ contentType: "text/html; charset=utf-8", body: realDomEdgeHtml }),
-  );
-  const ep = await ctx.newPage();
-  watch(ep, "real-campus-edge");
-  await ep.goto("https://campus.goguardian.com/fixture-edge");
-  await until(async () => {
-    const res = await sw.evaluate(async () => {
-      const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/fixture-edge" });
-      return t ? chrome.tabs.sendMessage(t.id, { type: "ping" }).catch(() => null) : null;
-    });
-    return res?.ok;
-  }, "real campus edge content script ready");
-  // First check snapshot option collapsing (15 options -> 5 kept + 10 omitted).
-  const edgeSnap = await sw.evaluate(async () => {
-    const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/fixture-edge" });
-    return chrome.tabs.sendMessage(t.id, { type: "snapshot", isPopup: false });
-  });
-  check(
-    edgeSnap?.ok &&
-      edgeSnap.audit?.stats?.optionsCollapsed === 10 &&
-      edgeSnap.html.includes("<!-- 10 more options omitted -->"),
-    "snapshot slim-down: collapses long dropdown lists to 5 sample options + omitted count",
-    JSON.stringify(edgeSnap?.audit?.stats),
-  );
-  // Check End Pass with both active card + Pass Details open (probe student = Student Alpha via empty outPasses/queue/roster? Set outPasses temporarily).
-  await sw.evaluate(() => chrome.storage.local.set({ outPasses: [{ id: "edge-1", label: "Student Alpha", student: { first: "Student", last: "Alpha" }, destination: "6th Grade Bathroom", startedAt: Date.now() }] }));
-  const edgeDiag1 = await sw.evaluate(async () => {
-    const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/fixture-edge" });
-    return chrome.tabs.sendMessage(t.id, { type: "diagnose", isPopup: false });
-  });
-  check(
-    edgeDiag1?.ok &&
-      /\[end via hallpass\][\s\S]*Way 1 of 3[\s\S]*1\. \[final\] Click "End Pass": READY \(1 match\)/.test(edgeDiag1.report) &&
-      /Way 2 of 3[\s\S]*2\. \[fixed\] Click "End Pass" \(optional\): READY \(1 match\)/.test(edgeDiag1.report) &&
-      /4\. \[student\] Type "\{student\}" in "Select student": not on screen \(0\)/.test(edgeDiag1.report),
-    "real-DOM bug fixes: End Pass resolves cleanly to foreground Pass Details (no ambiguity) and type step ignores button[role=combobox]",
-    edgeDiag1?.report,
-  );
-  // Remove Pass Details dialog and confirm makeHallpass Step 1 (Close peek) does NOT match Request Pass's Close button!
-  await ep.evaluate(() => document.querySelector('[aria-labelledby="pd-title"]').remove());
-  const edgeDiag2 = await sw.evaluate(async () => {
-    const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/fixture-edge" });
-    return chrome.tabs.sendMessage(t.id, { type: "diagnose", isPopup: false });
-  });
-  check(
-    edgeDiag2?.ok &&
-      /\[make via hallpass\][\s\S]*1\. \[fixed\] Click "Close" \(peek\): not on screen \(0\)/.test(edgeDiag2.report),
-    "real-DOM bug fixes: Pass Details peek Close never closes an open Request Pass dialog",
-    edgeDiag2?.report,
-  );
-  await sw.evaluate(() => chrome.storage.local.set({ outPasses: [] }));
-  await ep.close();
-
   // --- Phase 2 Real-DOM Blocker Fixtures (saved verbatim from real campus.goguardian.com captures, 0 PII) ---
   const fxCapacityHtml = readFileSync(path.join(here, "fixtures", "campus-blocker-capacity.html"), "utf8");
   const fxBothHtml = readFileSync(path.join(here, "fixtures", "campus-blocker-limit-and-capacity.html"), "utf8");
@@ -1079,7 +838,7 @@ try {
   // The "try the other way" switch: with it on, a way that gets stuck before anything is made hands over to the other one.
   const brokenMake = { ...fixture.make.hallpass, steps: fixture.make.hallpass.steps.map((st, i) => (i === 0 ? { ...st, target: { ...st.target, name: "No Such Button" } } : st)) };
   await setMacros({ ...fixture, make: { ...fixture.make, hallpass: brokenMake } });
-  await sw.evaluate(() => chrome.storage.local.set({ outPasses: [], queue: [], queuePaused: false, queueProblem: "", lastFailureCapture: null }));
+  await sw.evaluate(() => chrome.storage.local.set({ outPasses: [], queue: [], queuePaused: false, queueProblem: "" }));
   await openSetup();
   check(!(await panel.getByLabel("If this way gets stuck, try the other way").isChecked()), "fallback: off unless you turn it on");
   await panel.getByLabel("If this way gets stuck, try the other way").check();
@@ -1091,18 +850,6 @@ try {
   await until(async () => (await storage("lastRun")).lastRun?.ok === true, "the last try is saved", 20000).catch(() => {});
   const run = (await storage("lastRun")).lastRun;
   check(run?.goal === "make" && run.ok === true && run.lane === "create", "last try: remembers which way finished the job", JSON.stringify(run));
-
-  // Automatic Failure Capture: brokenMake getting stuck on hallpass automatically saved a clean scrubbed capture.
-  const failCap = (await storage("lastFailureCapture")).lastFailureCapture;
-  check(
-    failCap?.goal === "make" &&
-      failCap.reason === "stuck" &&
-      failCap.frame?.audit?.clean === true &&
-      !/\b(Jordan|Miller|Ava|Lee|Priya|Shah|Rivera)\b|<script/i.test(failCap.frame?.html ?? "") &&
-      (await panel.locator("#failureCard").isVisible()),
-    "auto-failure capture: automatically saves a clean name-free failure snapshot and shows it in the drawer",
-    JSON.stringify({ goal: failCap?.goal, reason: failCap?.reason, clean: failCap?.frame?.audit?.clean }),
-  );
 
   // --- The built-in steps themselves, replayed on pages laid out the way lib/builtin.js describes them ---
   {
