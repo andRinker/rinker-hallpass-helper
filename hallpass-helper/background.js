@@ -33,7 +33,7 @@ chrome.tabs.onUpdated.addListener((_id, info, tab) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   let work;
-  if (msg?.type === "end-now") work = serial(() => endPass(msg.id, { manual: true }));
+  if (msg?.type === "end-now") work = serial(() => endPassSafely(msg.id, { manual: true }));
   // The side panel asks for changes to the queue and the Out now list here, so they never collide with the helper's own saves.
   else if (msg?.type === "queue-edit") work = withStorage(() => editLists(msg.edit));
   else if (msg?.type === "hallpass-state-changed") {
@@ -139,11 +139,11 @@ async function look() {
   s = await reconcileHallPass(s);
   await armEndAlarms(s);
   // End first, so a pass that's up frees its spot before the next student goes.
-  for (const pass of dueToEnd(s)) await endPass(pass.id);
+  for (const pass of dueToEnd(s)) await endPassSafely(pass.id);
   s = await loadSettings();
   s = await saveMethods(s);
   const next = nextToSend(s);
-  if (next && Object.keys(makeMethods(s.macros)).length) await send(next);
+  if (next && Object.keys(makeMethods(s.macros)).length) await sendSafely(next);
   // A note like "Open HallPass so Ava can go" is stale once no one is waiting to go.
   else if (!next && !s.queuePaused && s.queueProblem) await saveSettings({ queueProblem: "" });
 }
@@ -422,7 +422,8 @@ async function send(entry) {
   }
   const failed = outs.find((o) => o.status === "failed");
   if (!failed) {
-    // Nothing was tried (the page isn't open, say), so there's nothing to list; the queue note says what to do.
+    // Nothing was tried (the page isn't open, say). Listed once per problem, not on every look.
+    if (settings.queueProblem !== outs[0].why) logHistory({ kind: "not-made", label: entry.label, destination: entry.destination, why: outs[0].why });
     await saveSettings({ queueProblem: outs[0].why });
     return;
   }
@@ -475,6 +476,34 @@ async function endVia(pass, settings, lane) {
     return { status: "failed", why: stuckText(result, name), retryable: result?.reason === "stuck", result };
   }
   return { status: "ended" };
+}
+
+// A surprise error inside the engine must not vanish: it's listed in the history, the queue pauses (so no one is
+// sent twice) or the pass is marked not ended, and the notice says so.
+async function sendSafely(entry) {
+  try {
+    await send(entry);
+  } catch (err) {
+    const why = `Something unexpected went wrong: ${String(err?.message ?? err).slice(0, 160)}. Check HallPass to see if ${entry.label} has a pass.`;
+    await logHistory({ kind: "not-made", label: entry.label, destination: entry.destination, why });
+    await saveSettings({ queuePaused: true, queueProblem: why });
+    notify("Queue paused", why, "The helper hit an unexpected error and paused the queue. Open the side panel for details.");
+  }
+}
+
+async function endPassSafely(id, opts = {}) {
+  try {
+    return await endPass(id, opts);
+  } catch (err) {
+    const pass = (await loadSettings()).outPasses.find((p) => p.id === id);
+    const why = `Something unexpected went wrong: ${String(err?.message ?? err).slice(0, 160)}.`;
+    if (pass) {
+      await markFailed(pass, why);
+      await logHistory({ kind: "not-ended", label: pass.label, destination: pass.destination, why });
+      if (!opts.manual) notify("Pass not ended", `${pass.label}'s pass couldn't be ended. ${why}`, `A pass couldn't be ended. ${why}`);
+    }
+    return { ok: false, reason: "error" };
+  }
 }
 
 // Ends a pass (or cancels a waiting pass) in HallPass. Time's up unless `manual` (the teacher pressed Back/Cancel).

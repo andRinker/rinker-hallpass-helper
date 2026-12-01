@@ -972,6 +972,18 @@ try {
 
   }
 
+  // --- The helper itself hits an unexpected error: it's listed with an explanation, and the queue pauses (no double pass) ---
+  {
+    await sw.evaluate(() => chrome.storage.local.set({ outPasses: [], queue: [], queuePaused: false, queueProblem: "", skippedPasses: [], passHistory: [], lane: "hallpass", fallback: false }));
+    await sw.evaluate(`(() => { self.__orig = { query: chrome.tabs.query.bind(chrome.tabs) }; chrome.tabs.query = (q, ...r) => { if (q && q.active === true && q.windowId !== undefined) throw new Error("test boom"); return self.__orig.query(q, ...r); }; })()`);
+    await panel.fill("#addName", "priya shah");
+    await panel.press("#addName", "Enter");
+    await until(async () => ((await storage("passHistory")).passHistory ?? []).some((e) => e.kind === "not-made" && /unexpected/i.test(e.why ?? "")), "an unexpected error is listed in the history", 45000);
+    check((await storage("queuePaused")).queuePaused === true, "history: an unexpected error pauses the queue and is listed with its explanation");
+    await sw.evaluate(() => { chrome.tabs.query = self.__orig.query; });
+    await sw.evaluate(() => chrome.storage.local.set({ outPasses: [], queue: [], queuePaused: false, queueProblem: "" }));
+  }
+
   check(errors.length === 0, "no console errors", errors.join("\n     "));
 } catch (err) {
   failures++;
