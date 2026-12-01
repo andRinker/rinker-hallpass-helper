@@ -415,7 +415,8 @@
           // Past the final button the pass is made (or ended); only tidying up was left.
           if (result.committed) return { ok: true, route: index + 1, routes: routes.length, notes, ...(ctx.outcome ?? {}) };
           if (result.reason === "ambiguous") return { ...result, notes };
-          last = result;
+          // The report is about the way that got furthest (the one that really did something), not whichever was tried last.
+          if (!last || result.step > last.step) last = result;
           // Not made yet: clear whatever is open and try again from the top, then move to the next way.
           const cleared = await HPH.clearObstacles({ popup });
           if (cleared) notes.push("Closed a pop-up that was in the way.");
