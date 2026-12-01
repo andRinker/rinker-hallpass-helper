@@ -17,11 +17,16 @@ const NEEDED = { hallpass: ["hallpass"], create: ["home"] };
 // pages: { hallpass, home, create }, each "closed" | "stale" | "ready".
 
 export function guide({ settings, pages }) {
-  const { destinations = [], queue = [], outPasses = [] } = settings;
+  const { destinations = [], queue = [], outPasses = [], passHistory = [], sentStudent = false } = settings;
   const lane = chosenLane(settings);
   const needed = PAGES.filter((p) => NEEDED[lane].includes(p.key));
   const seen = needed.filter((p) => pages[p.key] !== "closed");
   const stale = seen.filter((p) => pages[p.key] === "stale");
+
+  // Sending a student stays done once it has happened. The queue and Out now empty out again as soon as the pass
+  // is over, so they alone would un-tick the step. The history shows it too, and the side panel remembers it in
+  // `sentStudent` so clearing the history doesn't undo it.
+  const sent = sentStudent || queue.length > 0 || outPasses.length > 0 || passHistory.some((e) => e.ok);
 
   const steps = [
     {
@@ -48,7 +53,7 @@ export function guide({ settings, pages }) {
     {
       id: "send",
       title: "Send a student",
-      done: queue.length > 0 || outPasses.length > 0,
+      done: sent,
       lines: ["Type a student's name in the Queue box and press Enter.", "The helper makes the pass for you and ends it when time is up."],
     },
   ];
@@ -59,6 +64,7 @@ export function guide({ settings, pages }) {
     current,
     doneCount: steps.filter((s) => s.done).length,
     complete: current === -1,
+    sentStudent: sent,
     lane,
     pages: PAGES.map((p) => ({ ...p, state: needed.includes(p) ? pages[p.key] : p.key === "create" && lane === "create" ? pages[p.key] : "off" })),
   };
