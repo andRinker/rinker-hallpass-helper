@@ -71,3 +71,18 @@ label.check {
 label.check input {
   width: auto;
 }
+
+.dest-times {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.dest-time {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 400;
+}

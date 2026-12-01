@@ -1,5 +1,6 @@
 import { loadSettings, saveSettings } from "../lib/storage.js";
 import { parseRoster, shortLabels } from "../lib/names.js";
+import { destinationKey } from "../lib/queue.js";
 
 const $ = (id) => document.getElementById(id);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -53,10 +54,62 @@ function renderRosterPreview() {
 
 const whole = (value, min, max, fallback) => Math.min(max, Math.max(min, Math.round(Number(value) || fallback)));
 
+// Own end time per destination. Typed values are kept here so they survive editing the destinations list.
+const destMinutes = new Map();
+
+function renderDestTimes() {
+  const seen = new Set();
+  const dests = lines($("destinations").value).filter((d) => {
+    const key = destinationKey(d);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  $("destTimes").hidden = !dests.length;
+  const usual = whole($("autoEndMinutes").value, 1, 60, 7);
+  $("destTimeRows").replaceChildren(
+    ...dests.map((name) => {
+      const key = destinationKey(name);
+      const input = document.createElement("input");
+      input.type = "number";
+      input.min = "1";
+      input.max = "60";
+      input.step = "1";
+      input.className = "short";
+      input.placeholder = String(usual);
+      input.value = destMinutes.get(key) ?? "";
+      input.setAttribute("aria-label", `Minutes for ${name}`);
+      input.addEventListener("input", () => destMinutes.set(key, input.value));
+      const label = document.createElement("span");
+      label.textContent = name;
+      const unit = document.createElement("span");
+      unit.className = "muted";
+      unit.textContent = "minutes";
+      const row = document.createElement("label");
+      row.className = "dest-time";
+      row.append(label, input, unit);
+      return row;
+    }),
+  );
+}
+
+// Only destinations still on the list keep a time; blank or invalid means "use the usual time".
+function destTimesToSave() {
+  const out = {};
+  for (const name of lines($("destinations").value)) {
+    const key = destinationKey(name);
+    const raw = destMinutes.get(key);
+    if (raw === undefined || String(raw).trim() === "" || !(Number(raw) > 0)) continue;
+    out[key] = whole(raw, 1, 60, 7);
+  }
+  return out;
+}
+
 async function save() {
   const rosterText = $("roster").value;
   const maxOut = whole($("maxOut").value, 1, 10, 1);
   const autoEndMinutes = whole($("autoEndMinutes").value, 1, 60, 7);
+  const endMinutesByDestination = destTimesToSave();
   await saveSettings({
     school: $("school").value.trim(),
     teacherName: $("teacherName").value.trim(),
@@ -64,12 +117,15 @@ async function save() {
     destinations: lines($("destinations").value),
     maxOut,
     autoEndMinutes,
+    endMinutesByDestination,
     hideNamesInNotifications: $("hideNames").checked,
     rosterText,
     roster: parseRoster(rosterText),
   });
   $("maxOut").value = maxOut;
   $("autoEndMinutes").value = autoEndMinutes;
+  for (const [key, mins] of Object.entries(endMinutesByDestination)) destMinutes.set(key, String(mins));
+  renderDestTimes();
   $("saved").textContent = "Saved";
   setTimeout(() => ($("saved").textContent = ""), 2000);
 }
@@ -82,6 +138,8 @@ async function load() {
   $("destinations").value = s.destinations.join("\n");
   $("maxOut").value = s.maxOut;
   $("autoEndMinutes").value = s.autoEndMinutes;
+  for (const [key, mins] of Object.entries(s.endMinutesByDestination ?? {})) destMinutes.set(key, String(mins));
+  renderDestTimes();
   $("roster").value = s.rosterText;
   $("hideNames").checked = s.hideNamesInNotifications;
   renderRosterPreview();
@@ -109,5 +167,7 @@ $("clearStudents").addEventListener("click", async () => {
 });
 
 $("roster").addEventListener("input", renderRosterPreview);
+$("destinations").addEventListener("input", renderDestTimes);
+$("autoEndMinutes").addEventListener("input", renderDestTimes);
 $("save").addEventListener("click", save);
 load();

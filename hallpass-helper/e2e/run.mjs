@@ -179,11 +179,29 @@ try {
       await chrome.storage.local.set({ outPasses: outPasses.map((p) => ({ ...p, startedAt: Date.now() - m * 60000 })) });
     }, minutes);
   await outIs("Ava L.");
-  await backdate(8);
-  await until(async () => (await mockPasses()).join() === "Moore:Nurse", "Ava ended at 7 minutes, Jordan Mo. sent", 30000);
-  check(true, "auto-end: ended after 7 minutes and sent the next student");
+  // Settings page: each destination gets its own time box; Library gets 3 minutes, the rest keep the usual 7.
+  const rosterBefore = (await storage("roster")).roster;
+  const opts = await ctx.newPage();
+  watch(opts, "options");
+  await opts.goto(`${base}/options/options.html`);
+  await opts.waitForSelector("#destTimeRows .dest-time");
+  const rowNames = await opts.$$eval("#destTimeRows .dest-time", (rows) => rows.map((r) => r.firstChild.textContent));
+  check(JSON.stringify(rowNames) === JSON.stringify(["6th Grade Bathroom", "Nurse", "Library"]), "destination times: a row for each destination", JSON.stringify(rowNames));
+  check((await opts.getAttribute('[aria-label="Minutes for Library"]', "placeholder")) === "7", "destination times: empty box shows the usual time");
+  await opts.fill('[aria-label="Minutes for Library"]', "3");
+  await opts.click("#save");
+  await until(async () => (await storage("endMinutesByDestination")).endMinutesByDestination?.library === 3, "Library's own time saved");
+  check(Object.keys((await storage("endMinutesByDestination")).endMinutesByDestination).join() === "library", "destination times: only the one set is saved");
+  await opts.close();
+  // Saving the Settings page rewrites the class list from its (empty) box; put the test's roster back.
+  await sw.evaluate((roster) => chrome.storage.local.set({ roster }), rosterBefore);
+  await backdate(4);
+  await until(async () => (await mockPasses()).join() === "Moore:Nurse", "Ava (Library) ended at 3 minutes, Jordan Mo. sent", 30000);
+  check(true, "auto-end: Library's own 3 minutes ended the pass and sent the next student");
   const notes = await sw.evaluate(() => self.__notes);
-  check(notes.some((n) => n.title === "Pass ended" && /Ava L\.'s pass ended at 7 minutes/.test(n.message)), "auto-end: notice says who", JSON.stringify(notes));
+  check(notes.some((n) => n.title === "Pass ended" && /Ava L\.'s pass ended at 3 minutes/.test(n.message)), "auto-end: notice says who and the destination's time", JSON.stringify(notes));
+  await sw.evaluate(() => chrome.storage.local.set({ endMinutesByDestination: {} }));
+  // Nurse has no time of its own, so it still ends at the usual 7 (next steps).
 
   // --- A student the helper can't pick for sure: the queue pauses and says why ---
   await panel.fill("#addName", "sam");
@@ -194,6 +212,21 @@ try {
   await backdate(8);
   await until(async () => /Sam C\. wasn't sent\. More than one student/.test(await status()), "queue paused on two Sam Chos", 30000);
   check((await storage("queuePaused")).queuePaused === true, "ambiguous: queue paused");
+  {
+    const hist = (await storage("passHistory")).passHistory ?? [];
+    const kinds = hist.map((e) => `${e.kind}:${e.label}`);
+    check(hist.some((e) => e.kind === "made" && e.label === "Jordan Ma." && e.ok), "history: a pass that was made is listed", JSON.stringify(kinds));
+    check(hist.some((e) => e.kind === "ended" && e.label === "Ava L." && e.by === "time" && e.ok && e.minutes >= 3), "history: Ava's pass ended by the timer is listed with its length", JSON.stringify(hist.filter((e) => e.kind === "ended")));
+    check(hist.some((e) => e.kind === "ended" && e.label === "Jordan Ma." && e.by === "back"), "history: Back is recorded as ended by you", JSON.stringify(kinds));
+    const bad = hist.find((e) => e.kind === "not-made" && e.label === "Sam C.");
+    check(bad && !bad.ok && /More than one student/.test(bad.why), "history: the pass that wasn't made says why", JSON.stringify(bad));
+    await panel.locator("#history > summary").click();
+    await until(async () => /✗ Pass not made/.test((await panelText("#historyList")) ?? "") && /More than one student/.test((await panelText("#historyList")) ?? ""), "the side panel lists the problem with its reason");
+    check(true, "history: the side panel shows the problem and the helper's explanation");
+    await panel.locator("#historyProblems").check();
+    check((await panel.locator("#historyList li").count()) === hist.filter((e) => !e.ok).length, "history: Problems only hides the ones that worked");
+    await panel.locator("#historyProblems").uncheck();
+  }
   const badges = await hp.$$eval("[data-hph-ui]", (els) => els.map((e) => e.textContent));
   check(badges.length === 2 && badges.every((t) => t === "Which one?"), "ambiguous: both Sam Chos highlighted", JSON.stringify(badges));
   check((await mockPasses()).length === 0, "ambiguous: nothing created", JSON.stringify(await mockPasses()));
@@ -779,6 +812,12 @@ try {
     "contingency (daily limit): auto-rejects blocked request, flags Jordan in Skipped box, and advances queue without pausing",
     JSON.stringify({ paused: afterBlockers.queuePaused, skipped: afterBlockers.skippedPasses, rejectedInDom }),
   );
+  {
+    const hist = (await storage("passHistory")).passHistory ?? [];
+    const sk = hist.find((e) => e.kind === "skipped" && e.label === "Jordan Mi.");
+    check(sk && !sk.ok && /pass limit/i.test(sk.why), "history: the skipped student is listed with HallPass's reason", JSON.stringify(sk));
+    check(hist.some((e) => e.kind === "waiting" && e.ok), "history: a pass left in HallPass's waitline is listed", JSON.stringify(hist.map((e) => e.kind)));
+  }
   check(
     afterBlockers.outPasses[0].label === "Ava L." &&
       afterBlockers.outPasses[0].status === "waiting" &&

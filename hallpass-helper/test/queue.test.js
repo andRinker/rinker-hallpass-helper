@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseRoster } from "../lib/names.js";
-import { alreadyListed, dueToEnd, endsAt, isWaitingPass, nextToSend, queueEntry, reconcilePasses, studentFromText, suggestions } from "../lib/queue.js";
+import { alreadyListed, destinationKey, dueToEnd, endsAt, minutesFor, isWaitingPass, nextToSend, queueEntry, reconcilePasses, studentFromText, suggestions } from "../lib/queue.js";
 
 const roster = parseRoster("Jordan Miller\nJordan Martinez\nAva Lee\nSam Cho");
 const entry = (first, last) => queueEntry({ student: { first, last }, destination: "Bathroom" });
@@ -133,4 +133,27 @@ test("reconcilePasses promotes waiting passes to active and clears manually ende
     { now },
   );
   assert.equal(collapsedRes.changed, false);
+});
+
+test("each destination can have its own end time; others use the usual time", () => {
+  const settings = { autoEndMinutes: 7, endMinutesByDestination: { water: 3, "6th grade bathroom": 10 } };
+  assert.equal(destinationKey("  Water "), "water");
+  assert.equal(minutesFor(settings, { destination: "Water" }), 3);
+  assert.equal(minutesFor(settings, { destination: "6th Grade Bathroom" }), 10);
+  assert.equal(minutesFor(settings, { destination: "Nurse" }), 7, "no own time: the usual time");
+  assert.equal(minutesFor(settings, { destination: "" }), 7);
+  assert.equal(minutesFor({ autoEndMinutes: 5 }, { destination: "Water" }), 5, "nothing set at all");
+  assert.equal(minutesFor({ autoEndMinutes: 5, endMinutesByDestination: { water: 0 } }, { destination: "Water" }), 5);
+
+  const now = 20 * 60000;
+  const outPasses = [
+    { id: "water", destination: "Water", startedAt: now - 4 * 60000 },
+    { id: "bath", destination: "6th Grade Bathroom", startedAt: now - 8 * 60000 },
+    { id: "nurse", destination: "Nurse", startedAt: now - 8 * 60000 },
+  ];
+  assert.deepEqual(
+    dueToEnd({ outPasses, ...settings }, now).map((p) => p.id),
+    ["water", "nurse"],
+    "water is up at 3, nurse at 7, the bathroom isn't up until 10",
+  );
 });
