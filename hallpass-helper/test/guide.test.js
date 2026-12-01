@@ -47,3 +47,18 @@ test("the way you didn't pick sleeps: its pages aren't needed", () => {
   assert.equal(home.pages.find((p) => p.key === "hallpass").state, "off");
   assert.equal(home.pages.find((p) => p.key === "create").state, "closed");
 });
+
+test("step 3 stays ticked after the pass is made and ended, when the queue and Out now are empty again", () => {
+  const ready = { ...closed, hallpass: "ready" };
+  const done = (st) => guide({ settings: { ...settings, ...st }, pages: ready }).steps.find((s) => s.id === "send").done;
+  assert.equal(done({}), false);
+  assert.equal(done({ passHistory: [{ kind: "ended", ok: true }] }), true);
+  assert.equal(done({ passHistory: [{ kind: "made", ok: true }] }), true);
+  // A history of only failed tries doesn't count as sending a student.
+  assert.equal(done({ passHistory: [{ kind: "not-made", ok: false }] }), false);
+  // Clearing the history doesn't undo it once the helper has remembered it.
+  assert.equal(done({ sentStudent: true }), true);
+  const g = guide({ settings: { ...settings, passHistory: [{ kind: "ended", ok: true }] }, pages: ready });
+  assert.equal(g.sentStudent, true);
+  assert.equal(g.complete, true);
+});
