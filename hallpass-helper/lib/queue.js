@@ -64,9 +64,18 @@ export const isWaitingPass = (pass) => pass?.status === "waiting" || !pass?.star
 
 export const endsAt = (pass, minutes) => (isWaitingPass(pass) ? Infinity : pass.startedAt + minutes * 60000);
 
+export const destinationKey = (destination) => String(destination ?? "").trim().toLowerCase();
+
+// How long this pass may last: its destination's own time if the teacher set one, else the usual time.
+export function minutesFor({ autoEndMinutes = 7, endMinutesByDestination = {} } = {}, pass) {
+  const own = Number(endMinutesByDestination?.[destinationKey(pass?.destination)]);
+  return own > 0 ? own : autoEndMinutes;
+}
+
 // Passes whose time is up and haven't already failed to end. Waiting passes never time out until Active.
-export function dueToEnd({ outPasses = [], autoEndMinutes = 7 }, now = Date.now()) {
-  return outPasses.filter((p) => !p.endFailed && !isWaitingPass(p) && endsAt(p, autoEndMinutes) <= now);
+export function dueToEnd(settings, now = Date.now()) {
+  const { outPasses = [] } = settings;
+  return outPasses.filter((p) => !p.endFailed && !isWaitingPass(p) && endsAt(p, minutesFor(settings, p)) <= now);
 }
 
 // Reconciles tracked passes against what is currently visible under "My passes" on campus.goguardian.com:

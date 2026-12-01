@@ -1,6 +1,7 @@
 // Out now: passes the helper made, with timers, a Back/Cancel button, and a × for passes ended elsewhere.
 import { saveSettings } from "../lib/storage.js";
-import { endsAt, isWaitingPass } from "../lib/queue.js";
+import { addHistory, historyEntry } from "../lib/history.js";
+import { endsAt, isWaitingPass, minutesFor } from "../lib/queue.js";
 import { $, h, toast } from "./shared.js";
 
 let getSettings = () => ({});
@@ -11,8 +12,17 @@ export function initWhosOut(settingsGetter) {
 }
 
 async function remove(pass) {
-  const { outPasses } = getSettings();
-  await saveSettings({ outPasses: outPasses.filter((p) => p.id !== pass.id) });
+  const { outPasses, passHistory = [] } = getSettings();
+  const active = !isWaitingPass(pass);
+  // × says it's already over in HallPass, so the history lists it as ended by hand.
+  const entry = historyEntry({
+    kind: active ? "ended" : "cancelled",
+    label: pass.label,
+    destination: pass.destination,
+    ...(active ? { minutes: Math.round((Date.now() - pass.startedAt) / 60000) } : {}),
+    by: "hand",
+  });
+  await saveSettings({ outPasses: outPasses.filter((p) => p.id !== pass.id), passHistory: addHistory(passHistory, entry) });
 }
 
 async function back(pass) {
@@ -33,7 +43,8 @@ async function back(pass) {
 }
 
 export function renderWhosOut() {
-  const { outPasses = [], autoEndMinutes = 7 } = getSettings();
+  const settings = getSettings();
+  const { outPasses = [] } = settings;
   const now = Date.now();
   const sortKey = (p) => p.startedAt ?? p.queuedInHallPassAt ?? 0;
   const rows = [...outPasses]
@@ -54,7 +65,7 @@ export function renderWhosOut() {
         );
       } else {
         const minutes = Math.floor((now - pass.startedAt) / 60000);
-        const left = Math.max(0, Math.ceil((endsAt(pass, autoEndMinutes) - now) / 60000));
+        const left = Math.max(0, Math.ceil((endsAt(pass, minutesFor(settings, pass)) - now) / 60000));
         timer = pass.endFailed ? `${minutes} min` : `${minutes} min · ends in ${left}`;
         sub = pass.endFailed
           ? h("span", { class: "problem" }, `Not ended in HallPass. ${pass.endFailed}`)

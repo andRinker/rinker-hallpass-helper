@@ -9,11 +9,11 @@ All settings and student names stay in your own browser (`chrome.storage.local`)
 The helper does two things:
 
 1. **Your queue, sent at a steady pace.** Type students into the queue in the side panel, in the order they asked. The helper makes each one's pass in HallPass, Create included, but only when fewer than your limit (1 by default) of your students are out. So HallPass's waitline never fills up with your whole room.
-2. **Passes end on time.** Each pass the helper made is ended in HallPass after 7 minutes (you can change it), and the next student in the queue goes.
+2. **Passes end on time.** Each pass the helper made is ended in HallPass after 7 minutes (you can change it), and the next student in the queue goes. You can also give a destination its own time, such as water at 3 minutes and the bathroom at 7: see "At school: setting it up" below.
 
 The helper already knows HallPass's screens. The steps for making and ending a pass, both ways, are built in, so there is nothing to teach. If GoGuardian changes how its pages look, the built-in steps get updated in a new download.
 
-**This is the tester version (0.6.2).** It doesn't follow one fixed recording click by click. It looks at the screen first, and it knows more than one way to do each job:
+**This is the tester version (0.6.3).** It doesn't follow one fixed recording click by click. It looks at the screen first, and it knows more than one way to do each job:
 
 - **Look before clicking.** Before a step, the helper checks what's on screen. If the pass form is already open it doesn't click New Pass again. If the student is already picked, it doesn't pick again. If a leftover Pass Details panel is open, it closes it first.
 - **Finds the student wherever they are.** The student's row is found by name, whether they're first, third or far down a long list (it scrolls if the list only draws what's on screen), and the helper only touches buttons inside the student's own row or pass box, never another student's.
@@ -35,12 +35,13 @@ The helper already knows HallPass's screens. The steps for making and ending a p
 - **HallPass has to stay open.** The helper works in your open HallPass tab. While it makes or ends a pass, it brings that tab forward for a moment and then switches back. To keep that out of sight (say, on a projector), give HallPass its own Chrome window.
 - **Testing & Diagnostics drawer (collapsed by default).** All testing and teaching tools live in one collapsible drawer at the bottom of the side panel so day-to-day teaching stays uncluttered:
   - **Record GoGuardian session (name-free).** Click **Record GoGuardian session**, use GoGuardian normally for a minute or two (including any tricky situations), then click **Stop & review bundle**. Every screen change is captured locally with scripts, avatars, hidden nodes, URLs, emails, and real names stripped into synthetic placeholders (`Student Alpha`, `Demo Alpha`). One unified **Privacy Audit** lists every single kept UI word across all frames before you preview, trim, or download a single `.json` bundle.
+  - **Pass history, with a page snapshot for every failure.** Under **Out now**, **Pass history** lists what happened to each pass, newest first: made, ended (by the timer, by Back, or by you in HallPass), waiting in HallPass's line, skipped by HallPass, and the ones that didn't work. A problem is marked ✗ in red with the helper's own explanation. Whenever making or ending a pass fails, in any way (the helper got stuck, HallPass never answered, the Create Pass window didn't open, the helper itself hit an error), it also saves a snapshot of the page itself (its structure, with every student, staff and school name removed) and attaches it to that row: **Preview** opens it, **Download** saves it as a file. If a snapshot can't be kept, the row says why (the page didn't answer, or the privacy check wasn't clean). The last 6 snapshots are kept. **Problems only** hides the ones that worked; **Clear history** (press twice) empties the list.
   - **Automatic stuck-moment capture.** Whenever the helper actually gets stuck or hits an ambiguous step during class, it automatically freezes one strictly scrubbed snapshot + dry-run report (`Last stuck moment`) so you can review and download it after class without interrupting your lesson.
   - **More tools.** Single-page scrubbed DOM snapshot, read-only dry-run self-check, page outline, and Watch mode remain neatly tucked under **More tools**.
 
 ## At school: setting it up
 
-1. **Get the files:** to try the tester version, download <https://github.com/andRinker/rinker-hallpass-helper/archive/refs/heads/tester.zip>. (The normal version is on the repo's front page under **Code → Download ZIP**.) The header at the top of the side panel says which one you have: "0.6.2 tester" or "stable". You can do this at school, or at home and then email or Drive the .zip to your school account. There's no student data in it.
+1. **Get the files:** to try the tester version, download <https://github.com/andRinker/rinker-hallpass-helper/archive/refs/heads/tester.zip>. (The normal version is on the repo's front page under **Code → Download ZIP**.) The header at the top of the side panel says which one you have: "0.6.3 tester" or "stable". You can do this at school, or at home and then email or Drive the .zip to your school account. There's no student data in it.
 2. **Unzip it:** right-click the .zip and choose **Extract All**. Chrome can't load an extension from inside a .zip.
 3. **Load it:** go to `chrome://extensions`, turn on **Developer mode** (top right), and click **Load unpacked**. Open the extracted folder and keep going until you reach the folder named **`hallpass-helper`**: the one with `manifest.json` directly inside it. Choose that folder.
    - On Windows the path usually looks like `Downloads\rinker-hallpass-helper-tester\rinker-hallpass-helper-tester\hallpass-helper` (the middle part is the name of the branch you downloaded, such as `tester` or `stable`).
@@ -48,6 +49,7 @@ The helper already knows HallPass's screens. The steps for making and ending a p
 4. Pin the extension, click its icon to open the side panel, and click **Settings**. Fill in:
    - your school, name, room and destinations, exactly as HallPass shows them
    - how many of your students can be out at once (1) and when passes end (7 minutes)
+   - optionally, a different end time for a destination (for example water shorter than the bathroom). Boxes appear under the end time for each destination you listed; leave a box empty and that destination uses the usual time
    - your class lists, so names are suggested as you type (optional)
 5. Under the status line, set **Make and end passes through** to the way you use HallPass: the website, or the home screen with the Create Pass window.
 6. Type a student into the queue and watch the helper make the pass.
@@ -76,6 +78,7 @@ npm run test:bundle -- path/to/bundle.json    # replays every frame of an export
 - checks the built-in steps install on their own, with a way for an open pass box and a closed one
 - queues four students and checks only one is in HallPass at a time
 - clicks Back, and fast-forwards a pass past 7 minutes, checking the next student goes each time
+- checks each destination's own end time, and that the pass history lists passes that worked and every kind of failure (stuck, no answer, no snapshot possible, an unexpected error, a pass that can't be ended) with its reason and snapshot
 - checks a same-name student pauses the queue, and that Pause and Resume work
 - checks passes go to the HallPass tab with the home screen in front
 - page states: student third in the list, pass box already open (and another student's too), another student's box open and theirs closed, a pop-up in the way, a way that gets stuck and the next way that finishes, a long list that has to be scrolled, a form that's already open

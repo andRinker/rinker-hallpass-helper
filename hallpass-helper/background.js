@@ -5,11 +5,12 @@ import { loadSettings, saveSettings } from "./lib/storage.js";
 import { capitalize, goGuardianTab, allGoGuardianTabs, hostOf, pageKind, popupWindowIds, siteName } from "./lib/tabs.js";
 import { installBuiltin } from "./lib/builtin.js";
 import { END_ORDER, METHODS, SEND_ORDER, chosenLane, endMethods, kindOfMacro, makeMethods, method, methodPlace, openerPlace } from "./lib/methods.js";
-import { dueToEnd, endsAt, isWaitingPass, nextToSend, reconcilePasses } from "./lib/queue.js";
+import { dueToEnd, endsAt, isWaitingPass, minutesFor, nextToSend, reconcilePasses } from "./lib/queue.js";
+import { addHistory, historyEntry } from "./lib/history.js";
 import { applyEvent, emptyWatch } from "./lib/watch.js";
 import { addFrame, emptyRecording } from "./lib/bundle.js";
 
-const WATCHED = ["queue", "queuePaused", "outPasses", "maxOut", "autoEndMinutes", "macros"];
+const WATCHED = ["queue", "queuePaused", "outPasses", "maxOut", "autoEndMinutes", "endMinutesByDestination", "macros"];
 
 function setup() {
   // A steady heartbeat, in case Chrome put the helper to sleep between alarms.
@@ -33,7 +34,7 @@ chrome.tabs.onUpdated.addListener((_id, info, tab) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "end-now") {
-    serial(() => endPass(msg.id, { manual: true })).then(sendResponse, (err) => sendResponse({ ok: false, reason: String(err) }));
+    serial(() => endPassSafely(msg.id, { manual: true })).then(sendResponse, (err) => sendResponse({ ok: false, reason: String(err) }));
     return true;
   }
   if (msg?.type === "hallpass-state-changed") {
@@ -190,6 +191,17 @@ async function recordMessage(msg, sender) {
   return { ok: false };
 }
 
+// Adds a line to the pass history: what happened to a pass, and why when it didn't work. Never throws.
+// `capture` is what captureFailure() answered: { captureId } or { captureNote }.
+async function logHistory(fields) {
+  try {
+    const { passHistory = [] } = await loadSettings();
+    await saveSettings({ passHistory: addHistory(passHistory, historyEntry(fields)) });
+  } catch {
+    // The history is a convenience; it must never get in the way of the queue.
+  }
+}
+
 // --- one thing at a time ---
 
 let chain = Promise.resolve();
@@ -223,11 +235,16 @@ async function reconcileHallPass(s) {
   if (!res.changed) return s;
   await saveSettings({ outPasses: res.outPasses });
   for (const p of res.promoted) {
-    notify("Pass active", `${p.label}'s pass is now active. ${s.autoEndMinutes}-minute timer started.`);
+    notify("Pass active", `${p.label}'s pass is now active. ${minutesFor(s, p)}-minute timer started.`);
   }
   for (const p of res.cleared) {
     const what = isWaitingPass(p) ? "waiting pass was cleared" : "pass ended";
     notify("Pass cleared", `${p.label}'s ${what} in HallPass.`);
+    await logHistory(
+      isWaitingPass(p)
+        ? { kind: "cancelled", label: p.label, destination: p.destination, why: "It left HallPass's waiting line (rejected or cancelled in HallPass)." }
+        : { kind: "ended", label: p.label, destination: p.destination, minutes: Math.round((Date.now() - p.startedAt) / 60000), by: "hand" },
+    );
   }
   return loadSettings();
 }
@@ -239,21 +256,22 @@ async function look() {
   s = await reconcileHallPass(s);
   await armEndAlarms(s);
   // End first, so a pass that's up frees its spot before the next student goes.
-  for (const pass of dueToEnd(s)) await endPass(pass.id);
+  for (const pass of dueToEnd(s)) await endPassSafely(pass.id);
   s = await loadSettings();
   s = await saveMethods(s);
   const next = nextToSend(s);
-  if (next && Object.keys(makeMethods(s.macros)).length) await send(next);
+  if (next && Object.keys(makeMethods(s.macros)).length) await sendSafely(next);
   // A note like "Open HallPass so Ava can go" is stale once no one is waiting to go.
   else if (!next && !s.queuePaused && s.queueProblem) await saveSettings({ queueProblem: "" });
 }
 
 // One alarm per active open pass, at the moment its time is up. Waiting passes hold their timer until Active.
-async function armEndAlarms({ outPasses, autoEndMinutes }) {
+async function armEndAlarms(settings) {
+  const { outPasses } = settings;
   const wanted = new Map(
     outPasses
       .filter((p) => !p.endFailed && !isWaitingPass(p))
-      .map((p) => [`end:${p.id}`, endsAt(p, autoEndMinutes)]),
+      .map((p) => [`end:${p.id}`, endsAt(p, minutesFor(settings, p))]),
   );
   const existing = (await chrome.alarms.getAll()).filter((a) => a.name.startsWith("end:"));
   const current = new Set();
@@ -371,29 +389,40 @@ async function saveRun(goal, lane, result) {
   });
 }
 
-// Automatically freezes one strictly scrubbed snapshot + dry-run report when a run gets stuck or ambiguous,
-// so the teacher can grab the exact failure state later without interrupting class. Only stored if verifyClean passes.
+// Automatically freezes one strictly scrubbed snapshot of the page (its DOM, names removed) plus a dry-run report
+// whenever making or ending a pass fails, so the exact failure state can be looked at later without interrupting class.
+// Only kept if the privacy check is clean. Always answers { captureId } when it kept one, or { captureNote } saying why
+// not, so the pass history can say so. Never throws.
+const CAPTURE_LIMIT = 6;
 async function captureFailure(tab, { goal, lane, result }) {
-  if (!tab?.id || !result || result.ok) return;
   try {
+    if (!tab?.id) return { captureNote: "No GoGuardian page was open to take a snapshot of." };
+    const reason = result?.reason ?? (result ? "error" : "no-answer");
     const popups = await popupWindowIds();
     const isPopup = popups.has(tab.windowId);
-    const trigger = `Auto-captured on ${goal} failure (${result.reason ?? "error"}${result.step ? ` at step ${result.step}` : ""})`;
-    const res = await chrome.tabs.sendMessage(tab.id, { type: "capture-failure", isPopup, trigger }).catch(() => null);
-    if (!res?.ok || !res.frame?.audit?.clean) return;
-    await saveSettings({
-      lastFailureCapture: {
-        at: Date.now(),
-        goal,
-        lane,
-        reason: result.reason ?? "stuck",
-        step: result.step ?? null,
-        label: result.label ?? "",
-        frame: res.frame,
-      },
-    });
-  } catch {
-    // Best-effort diagnostic capture; never interfere with queue handling.
+    const trigger = `Auto-captured on ${goal} failure (${reason}${result?.step ? ` at step ${result.step}` : ""})`;
+    let res = null;
+    for (let attempt = 0; attempt < 2 && !res?.ok; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 700));
+      res = await chrome.tabs.sendMessage(tab.id, { type: "capture-failure", isPopup, trigger }).catch(() => null);
+    }
+    if (!res?.ok || !res.frame) return { captureNote: "The page didn't answer the helper's snapshot request (it may need a reload)." };
+    if (!res.frame.audit?.clean) return { captureNote: "A snapshot was taken but not kept: the privacy check couldn't confirm every name was removed." };
+    const cap = {
+      id: crypto.randomUUID(),
+      at: Date.now(),
+      goal,
+      lane,
+      reason,
+      step: result?.step ?? null,
+      label: result?.label ?? "",
+      frame: res.frame,
+    };
+    const { failureCaptures = [] } = await loadSettings();
+    await saveSettings({ failureCaptures: [cap, ...failureCaptures].slice(0, CAPTURE_LIMIT), lastFailureCapture: null });
+    return { captureId: cap.id };
+  } catch (err) {
+    return { captureNote: `The snapshot couldn't be saved (${String(err?.message ?? err).slice(0, 120)}).` };
   }
 }
 
@@ -415,7 +444,7 @@ async function sendVia(entry, settings, lane) {
   let tab = found.tab;
   if (found.opener) {
     const opened = await openCreateWindow(found.opener, name, { which: "make" });
-    if (!opened.ok) return { status: "failed", why: opened.why };
+    if (!opened.ok) return { status: "failed", why: opened.why, ...(await captureFailure(found.opener, { goal: "make", lane: kind, result: { reason: "window-not-opened" } })) };
     tab = opened.tab;
   }
   let result = await inTab(tab, { type: "make-pass", method: kind, student: entry.student, destination: entry.destination });
@@ -433,9 +462,9 @@ async function sendVia(entry, settings, lane) {
     };
   }
   if (!result?.ok) {
-    await captureFailure(tab, { goal: "make", lane: kind, result });
+    const capture = await captureFailure(tab, { goal: "make", lane: kind, result });
     // Only a clean "stuck" is safe to try another way after. No reply, or two matching students, is not.
-    return { status: "failed", why: stuckText(result, name), retryable: result?.reason === "stuck" };
+    return { status: "failed", why: stuckText(result, name), retryable: result?.reason === "stuck", ...capture };
   }
   return {
     status: "sent",
@@ -475,6 +504,7 @@ async function send(entry) {
       ].slice(0, 12);
       await saveSettings({ queue: remaining, skippedPasses: skipped, queueProblem: "" });
       const why = out.blockers[0] || "Blocked by HallPass";
+      await logHistory({ kind: "skipped", label: entry.label, destination: entry.destination, why: `HallPass wouldn't allow it: ${out.blockers.join("; ") || why}.${out.rejected ? " The helper rejected the request in HallPass." : ""}` });
       const nextNote = remaining[0] ? ` Sending ${remaining[0].label} next.` : "";
       notify("Skipped student", `${entry.label}: ${why}.${nextNote}`);
       return;
@@ -512,10 +542,16 @@ async function send(entry) {
         outPasses: [...s.outPasses, passRecord],
         queueProblem: "",
       });
+      await logHistory({
+        kind: waiting ? "waiting" : "made",
+        label: entry.label,
+        destination: entry.destination,
+        ...(waiting ? { why: `${passRecord.blockerLabel}. The timer starts when HallPass makes it active.` } : {}),
+      });
       if (waiting) {
         notify(
           "Waiting for room",
-          `${entry.label} is in HallPass's waitline (${passRecord.blockerLabel}). The ${settings.autoEndMinutes}-minute timer starts when active.`,
+          `${entry.label} is in HallPass's waitline (${passRecord.blockerLabel}). The ${minutesFor(settings, passRecord)}-minute timer starts when active.`,
         );
       }
       return;
@@ -525,9 +561,14 @@ async function send(entry) {
   }
   const failed = outs.find((o) => o.status === "failed");
   if (!failed) {
+    // Nothing was tried (the page isn't open, say). Listed once per problem, not on every look.
+    if (settings.queueProblem !== outs[0].why) {
+      await logHistory({ kind: "not-made", label: entry.label, destination: entry.destination, why: outs[0].why, captureNote: "Nothing was tried, so there is no page snapshot." });
+    }
     await saveSettings({ queueProblem: outs[0].why });
     return;
   }
+  await logHistory({ kind: "not-made", label: entry.label, destination: entry.destination, why: failed.why, captureId: failed.captureId, captureNote: failed.captureNote });
   await saveSettings({ queuePaused: true, queueProblem: `${entry.label} wasn't sent. ${failed.why}` });
   notify("Queue paused", `${entry.label} wasn't sent. ${failed.why}`);
 }
@@ -553,7 +594,7 @@ async function endVia(pass, settings, lane) {
   let tab = found.tab;
   if (found.opener) {
     const opened = await openCreateWindow(found.opener, name, { which: "end", student: pass.student });
-    if (!opened.ok) return { status: "failed", why: opened.why };
+    if (!opened.ok) return { status: "failed", why: opened.why, ...(await captureFailure(found.opener, { goal: "end", lane: kind, result: { reason: "window-not-opened" } })) };
     tab = opened.tab;
   }
   let result = await inTab(tab, { type: "end-pass", method: kind, student: pass.student });
@@ -571,30 +612,65 @@ async function endVia(pass, settings, lane) {
         return { status: "ended" };
       }
     }
-    await captureFailure(tab, { goal: "end", lane: kind, result });
-    return { status: "failed", why: stuckText(result, name), retryable: result?.reason === "stuck", result };
+    const capture = await captureFailure(tab, { goal: "end", lane: kind, result });
+    return { status: "failed", why: stuckText(result, name), retryable: result?.reason === "stuck", result, ...capture };
   }
   return { status: "ended" };
+}
+
+// A surprise error inside the engine must not vanish: it's listed in the history, the queue pauses (so no one is
+// sent twice) or the pass is marked not ended, and the notice says so.
+async function sendSafely(entry) {
+  try {
+    await send(entry);
+  } catch (err) {
+    const why = `Something unexpected went wrong: ${String(err?.message ?? err).slice(0, 160)}. Check HallPass to see if ${entry.label} has a pass.`;
+    await logHistory({ kind: "not-made", label: entry.label, destination: entry.destination, why, captureNote: "No snapshot: the helper itself hit an error." });
+    await saveSettings({ queuePaused: true, queueProblem: why });
+    notify("Queue paused", why);
+  }
+}
+
+async function endPassSafely(id, opts = {}) {
+  try {
+    return await endPass(id, opts);
+  } catch (err) {
+    const pass = (await loadSettings()).outPasses.find((p) => p.id === id);
+    const why = `Something unexpected went wrong: ${String(err?.message ?? err).slice(0, 160)}.`;
+    if (pass) {
+      await markFailed(pass, why);
+      await logHistory({ kind: "not-ended", label: pass.label, destination: pass.destination, why, captureNote: "No snapshot: the helper itself hit an error." });
+      if (!opts.manual) notify("Pass not ended", `${pass.label}'s pass couldn't be ended. ${why}`);
+    }
+    return { ok: false, reason: "error" };
+  }
 }
 
 // Ends a pass (or cancels a waiting pass) in HallPass. Time's up unless `manual` (the teacher pressed Back/Cancel).
 async function endPass(id, { manual = false } = {}) {
   const settings = await loadSettings();
-  const { outPasses, autoEndMinutes } = settings;
+  const { outPasses } = settings;
   const pass = outPasses.find((p) => p.id === id);
   if (!pass) return { ok: true };
+  const autoEndMinutes = minutesFor(settings, pass);
 
   // Cancelling a pass that is still in HallPass's "Waiting for Approval" queue uses Reject instead of End Pass.
   if (isWaitingPass(pass)) {
     const tab = await goGuardianTab({ kind: "hallpass" });
-    if (!tab) return { ok: false, reason: "closed" };
+    if (!tab) {
+      await logHistory({ kind: "not-ended", label: pass.label, destination: pass.destination, why: "The HallPass website wasn't open, so the waiting pass couldn't be cancelled.", captureNote: "Nothing was tried, so there is no page snapshot." });
+      return { ok: false, reason: "closed" };
+    }
     const res = await inTab(tab, { type: "cancel-waiting", student: pass.student });
     if (TRY_LATER.has(res?.reason)) return res;
     if (res?.ok) {
       const latest = await loadSettings();
       await saveSettings({ outPasses: latest.outPasses.filter((p) => p.id !== id) });
+      await logHistory({ kind: "cancelled", label: pass.label, destination: pass.destination, by: "back" });
       return { ok: true };
     }
+    const capture = await captureFailure(tab, { goal: "end", lane: "hallpass", result: res ?? { reason: "no-answer" } });
+    await logHistory({ kind: "not-ended", label: pass.label, destination: pass.destination, why: `Couldn't cancel the waiting pass in HallPass${res?.reason ? ` (${res.reason})` : ""}. Use × in Out now to clear it if you already did it yourself.`, ...capture });
     return { ok: false, reason: res?.reason ?? "stuck" };
   }
 
@@ -607,6 +683,13 @@ async function endPass(id, { manual = false } = {}) {
     if (out.status === "ended") {
       const latest = await loadSettings();
       await saveSettings({ outPasses: latest.outPasses.filter((p) => p.id !== id) });
+      await logHistory({
+        kind: "ended",
+        label: pass.label,
+        destination: pass.destination,
+        minutes: Math.round((Date.now() - pass.startedAt) / 60000),
+        by: manual ? "back" : "time",
+      });
       if (!manual) notify("Pass ended", `${pass.label}'s pass ended at ${autoEndMinutes} minutes.`);
       return { ok: true };
     }
@@ -615,6 +698,14 @@ async function endPass(id, { manual = false } = {}) {
   }
   const failed = outs.find((o) => o.status === "failed");
   const why = (failed ?? outs[0]).why;
+  await logHistory({
+    kind: "not-ended",
+    label: pass.label,
+    destination: pass.destination,
+    why: `${manual ? "You pressed Back." : `${autoEndMinutes} minutes were up.`} ${why}`,
+    captureId: failed?.captureId,
+    captureNote: failed ? failed.captureNote : "Nothing was tried, so there is no page snapshot.",
+  });
   if (!failed) {
     // The page isn't there, or the helper wasn't taught this way: nothing was tried.
     if (!manual) {
