@@ -72,14 +72,24 @@
         }
       }
 
+      // Shaped like the real Pass Details: the student's name is up in the header (a button inside a heading), Close is
+      // there too, and End Pass sits far below in a form, inside blocks that have look-alike neighbours without the name.
       function openDetails(pass) {
-        $("#host").innerHTML = `<div role="dialog" aria-label="Pass Details"><p class="who"></p><button type="button" class="${BTN} end">End Pass</button> <button type="button" class="${BTN} close">Close</button></div>`;
-        $(".who").textContent = `${pass.student} · ${pass.dest}`;
-        $(".end").addEventListener("click", () => {
+        $("#host").innerHTML = `<div role="dialog" aria-labelledby="pd-title">
+          <div><h2 id="pd-title">Pass Details</h2><p>View pass details.</p>
+            <div><h2><button type="button" aria-haspopup="dialog" class="who"></button></h2><p>student email</p></div>
+            <div><button type="button" class="${BTN} close"><span>Close</span></button></div></div>
+          <div><div><div><div class="dest"></div><div>Active</div><div>From Room 101</div></div><div>05:00</div><div>Trip Details</div>
+            <form><div><button type="submit" class="${BTN} end">End Pass</button></div></form></div></div>
+          <div><div><div>2 (0m) Today</div><div>2 (0m) This Week</div></div><div><form><label>Add a comment</label></form></div></div></div>`;
+        $(".who").textContent = pass.student;
+        $(".dest").textContent = pass.dest;
+        $(".end").addEventListener("click", (e) => {
+          e.preventDefault();
           state.passes = state.passes.filter((p) => p !== pass);
           state.log.push(`ended ${pass.student}`);
           renderList();
-          $(".end").remove();
+          $("#host").innerHTML = "";
         });
         $(".close").addEventListener("click", () => ($("#host").innerHTML = ""));
       }

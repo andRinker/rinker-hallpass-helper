@@ -582,6 +582,7 @@ try {
       return chrome.tabs.sendMessage(t.id, { type: "end-pass", method: "hallpass", student: { first: "Demo", last: "Bravo" } });
     });
     check(res?.reason === "stuck" && (res.notes ?? []).some((n) => /Way 3 got stuck at step 2/.test(n)), "real Table view: the student's row View button is found (the Table way gets to step 2)", JSON.stringify(res));
+    check(res?.step === 2 && /End Pass/.test(res?.label ?? ""), "real Table view: the stuck report names the way that got furthest (End Pass), not the last way tried", JSON.stringify(res));
     await tp.close();
     await bp.bringToFront();
   }
@@ -690,7 +691,7 @@ try {
   await bp.waitForSelector('[aria-label="Request Pass"]');
   await new Promise((r) => setTimeout(r, 700));
   await bp.click("#list li:nth-child(2) button");
-  await bp.waitForSelector('[aria-label="Pass Details"]');
+  await bp.waitForSelector('[role=dialog]');
   await new Promise((r) => setTimeout(r, 700));
   await panel.click("#stopRecordButton");
   await panel.locator("#recordReview").waitFor({ state: "visible" });

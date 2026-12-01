@@ -107,9 +107,17 @@
   };
 
   // True when the element belongs to the student: it sits in the student's own row of a list, or, when it isn't
-  // in a list (a Pass Details box, say), in the smallest box around it that has the student's name. Another
+  // in a list, in the smallest box around it that has the student's name. Another
   // student's row never counts, even when the whole list is short enough to hold every name.
+  const DIALOG = '[role=dialog], [role=alertdialog], [aria-modal=true], dialog[open]';
   HPH.nearStudent = (el, student) => {
+    // Inside a pop-up (Pass Details) the whole pop-up is one student's. Its name is up in the header while End Pass
+    // sits far below, in blocks that have look-alike neighbours, so the row search below must not be used there.
+    const dialog = el.closest(DIALOG);
+    if (dialog) {
+      const listRow = el.closest("tr, [role=row], li, [role=listitem]");
+      return HPH.nameMatches((listRow && dialog.contains(listRow) && listRow !== dialog ? listRow : dialog).innerText ?? "", student);
+    }
     const row = rowOf(el);
     if (row) return HPH.nameMatches(row.innerText ?? "", student);
     let node = el;
