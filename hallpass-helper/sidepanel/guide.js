@@ -1,6 +1,7 @@
 // The setup guide card: shows which GoGuardian pages the helper can see and the next step to do.
 import { guide } from "../lib/guide.js";
 import { METHODS, chosenLane } from "../lib/methods.js";
+import { saveSettings } from "../lib/storage.js";
 import { allGoGuardianTabs, pageKind, popupWindowIds } from "../lib/tabs.js";
 import { $, h } from "./shared.js";
 
@@ -28,6 +29,8 @@ export async function renderGuide(settings, teaching) {
   const ticket = ++latest;
   const g = guide({ settings, pages: await scanPages(), teaching });
   if (ticket !== latest) return; // a newer render started while this one was looking at the pages
+  // Remember that a student has been sent, so step 3 stays ticked even if the history is cleared later.
+  if (g.sentStudent && !settings.sentStudent) saveSettings({ sentStudent: true }).catch(() => {});
   const setup = $("setup");
   // Open while setting up, fold away once it's done. Once the teacher opens or closes it, that sticks.
   if (!wired) {
