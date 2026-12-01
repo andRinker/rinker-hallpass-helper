@@ -6,7 +6,7 @@ import { $, editLists, hallpassTab, h, toast } from "./shared.js";
 import { installBuiltin } from "../lib/builtin.js";
 import { renderGuide } from "./guide.js";
 import { initWhosOut, renderWhosOut } from "./whos-out.js";
-import { initTools, renderFailureCapture } from "./tools.js";
+import { initOutline } from "./outline.js";
 
 $("version").textContent = chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version;
 
@@ -22,7 +22,6 @@ async function refresh() {
   renderSkipped();
   renderWhosOut();
   renderLastRun();
-  renderFailureCapture();
   renderLane();
   renderHallPass();
 }
@@ -322,5 +321,5 @@ await installBuiltin();
 settings = await loadSettings();
 const getSettings = () => settings;
 initWhosOut(getSettings);
-await initTools(getSettings);
+initOutline();
 refresh();

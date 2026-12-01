@@ -13,7 +13,7 @@ The helper does two things:
 
 The helper already knows HallPass's screens. The steps for making and ending a pass, both ways, are built in, so there is nothing to teach. If GoGuardian changes how its pages look, the built-in steps get updated in a new download.
 
-**Version 0.5.2.** The helper doesn't follow one fixed recording click by click. It looks at the screen first, and it knows more than one way to do each job:
+**Version 0.5.3.** The helper doesn't follow one fixed recording click by click. It looks at the screen first, and it knows more than one way to do each job:
 
 - **Looks at the screen before clicking.** Before a step, the helper checks what's showing. If the pass form is already open it doesn't click New Pass again; if the student is already picked it doesn't pick again; a leftover Pass Details panel is closed first. The student's row is found by name wherever it is in the list (it scrolls a long list), and the helper only touches buttons inside that student's own row or pass box.
 - **More than one way to do each job.** Ending a pass on the HallPass site has a way for "the pass box is already open" (click End Pass right there) a way for "it's closed" (click the student, then End Pass), and a way for the **Table view**, where each row shows the name as plain text and a **View** button (click that row's View, then End Pass). The helper picks by looking at the screen. If a way gets stuck before its last button, it closes any pop-up in the way (its own Close, Cancel or Got it, or Escape), tries again once, then tries the next way. After the last button (Submit, End Pass) it never clicks again, so a pass is never made or ended twice. A stuck run says which step.
@@ -35,14 +35,10 @@ The helper already knows HallPass's screens. The steps for making and ending a p
 - **If the helper isn't sure it made a pass.** When HallPass doesn't answer after the clicks, the queue pauses and asks you to check HallPass before you press Resume, so no one gets two passes.
 - **Where it runs.** Only on campus.goguardian.com, teacher.goguardian.com and hallpass.goguardian.com. Needs Chrome 120 or newer.
 - **Name-free page outline.** If the helper gets stuck, use **Copy outline of open GoGuardian pages**. It produces a text outline of every open GoGuardian page with student and staff names turned into "Xxxxx". Look it over, then send it to yourself.
-- **Testing & Diagnostics drawer (collapsed by default).** Debugging tools live in one collapsible drawer at the bottom of the side panel, so day-to-day teaching stays uncluttered:
-  - **Automatic stuck-moment capture.** Whenever the helper gets stuck or hits an ambiguous step during class, it automatically freezes one scrubbed snapshot and dry-run report (**Last stuck moment**) so you can review and download it after class without interrupting your lesson.
-  - **Record GoGuardian session (name-free).** Click **Record GoGuardian session**, use GoGuardian normally for a minute or two (including any tricky situations), then click **Stop & review bundle**. Every screen change is captured on your computer with scripts, pictures, hidden parts, links, emails and real names stripped into placeholders (`Student Alpha`, `Demo Alpha`). A **Privacy Audit** lists every word that was kept before you preview, trim or download one `.json` bundle. Nothing is saved or sent anywhere until you download it.
-  - **More tools.** A single scrubbed page snapshot, a read-only dry-run self-check, and the page outline sit under **More tools**.
 
 ## At school: setting it up
 
-1. **Get the files:** on the repo's GitHub page, click **Code → Download ZIP**. The header at the top of the side panel says which version you have, such as "0.5.2 stable". You can do this at school, or at home and then email or Drive the .zip to your school account. There's no student data in it.
+1. **Get the files:** on the repo's GitHub page, click **Code → Download ZIP**. The header at the top of the side panel says which version you have, such as "0.5.3 stable". You can do this at school, or at home and then email or Drive the .zip to your school account. There's no student data in it.
 2. **Unzip it:** right-click the .zip and choose **Extract All**. Chrome can't load an extension from inside a .zip.
 3. **Load it:** go to `chrome://extensions`, turn on **Developer mode** (top right), and click **Load unpacked**. Open the extracted folder and keep going until you reach the folder named **`hallpass-helper`**: the one with `manifest.json` directly inside it. Choose that folder.
    - On Windows the path usually looks like `Downloads\rinker-hallpass-helper-stable\rinker-hallpass-helper-stable\hallpass-helper` (the middle part is the name of the branch you downloaded).
@@ -54,12 +50,12 @@ The helper already knows HallPass's screens. The steps for making and ending a p
    - your class lists, so names are suggested as you type (optional)
 5. Under the status line, set **Make and end passes through** to the way you use HallPass: the website, or the home screen with the Create Pass window.
 6. Type a student into the queue and watch the helper make the pass.
-7. Stuck somewhere? Open **Testing & Diagnostics** at the bottom of the side panel to review and download the auto-captured **Last stuck moment** (names hidden), or record a short **GoGuardian session** bundle.
+7. Stuck somewhere? Click **Copy outline of open GoGuardian pages** at the bottom of the side panel (names hidden) and paste it to Claude.
 Updating later: remove the old HallPass Helper card in `chrome://extensions`, then use **Load unpacked** on the new download's `hallpass-helper` folder. (Or replace the folder and click the reload arrow.) Reload any open GoGuardian tabs afterward.
 
 ## Not checked on the real site yet
 
-- **Rejecting a blocked pass** (a student who used all their passes today), **leaving a pass in HallPass's waitline**, and **clearing passes you ended by hand** were built from saved copies of HallPass screens, not tried live. If any of these misbehave, turn the queue off with **Pause** and send the **Last stuck moment** from the Testing & Diagnostics drawer.
+- **Rejecting a blocked pass** (a student who used all their passes today), **leaving a pass in HallPass's waitline**, and **clearing passes you ended by hand** were built from saved copies of HallPass screens, not tried live. If any of these misbehave, turn the queue off with **Pause** and send the page outline (**Copy outline of open GoGuardian pages**, at the bottom of the side panel).
 - **The Create Pass window way** (home screen) hasn't been tried on campus.goguardian.com since GoGuardian moved HallPass there.
 
 ## Development
@@ -70,9 +66,7 @@ Plain JavaScript, no build step.
 cd hallpass-helper
 npm test                                      # logic tests (Node)
 npm install                                   # once, for the browser test
-npm run test:e2e                              # loads the extension in Chromium against mock & real scrubbed fixtures
-npm run test:snapshot -- path/to/snap.html    # loads an exported single scrubbed snapshot in Chromium and runs dry-run check
-npm run test:bundle -- path/to/bundle.json    # replays every frame of an exported scrubbed session/failure bundle in Chromium
+npm run test:e2e                              # loads the extension in Chromium against mock & saved name-free HallPass pages
 ```
 
 `e2e/run.mjs` serves the mock page at `hallpass.goguardian.com` (and at `teacher.goguardian.com` as a stand-in home screen), then:
@@ -95,20 +89,15 @@ Set `E2E_SHOTS=/some/dir` to save screenshots.
 | `lib/queue.js` | The queue: name suggestions, who goes next, which passes are due to end |
 | `lib/storage.js` | Saved settings and their defaults |
 | `lib/tabs.js` | Finds the GoGuardian tab to work in (HallPass, the home screen or the Create Pass window) |
-| `lib/bundle.js` | Multi-frame session bundle state, deduplication, frame caps, unified privacy audit, and JSON export |
 | `content/core.js` | Plain-data helpers: guessing step roles, removing names, matching names, the outline's name filter |
-| `content/scrub.js` | Strict allowlist scrubber, shared-session synthetic naming (`Student Alpha`/`Demo Alpha`), and zero-leak verifier |
 | `content/describe.js` | Describes an element so it can be found again after HallPass redraws |
 | `content/state.js` | Reads Pass Details and My passes: blockers, waiting or active, rejecting a waiting pass |
 | `content/replay.js` | Runs the ways for a job: looks at the screen, skips what's done, clears pop-ups, tries the next way |
 | `content/outline.js` | The name-free page outline |
-| `content/snapshot.js` | Allowlist-scrubbed standalone HTML snapshot exporter with local privacy audit and screen fingerprinting |
-| `content/diagnose.js` | Read-only dry-run self-check (evaluates selectors, open dialogs, alerts, filters, view mode, and status words without clicking) |
-| `content/recorder.js` | Read-only multi-frame Flight Recorder that captures scrubbed frames whenever GoGuardian's visible screen changes |
 | `content/hallpass.js` | Answers the side panel and background inside HallPass or the home screen |
-| `background.js` | Sends the next student when a spot opens, ends passes on time, coordinates Flight Recorder, and auto-captures scrubbed failure snapshots |
+| `background.js` | Sends the next student when a spot opens, ends passes on time |
 | `lib/methods.js` | The two ways a pass is made, their directions, and which one the switch picked |
 | `lib/builtin.js` | The built-in steps for making and ending a pass, both ways (with what each screen looks like); installed on startup together with anything learned |
 | `lib/guide.js` | Works out the setup guide: which pages are seen and what to do next |
-| `sidepanel/` | Side panel: queue, way-to-make-passes switch, Out now, and collapsible Testing & Diagnostics drawer (`tools.js`, `watch.js`) |
+| `sidepanel/` | Side panel: queue, way-to-make-passes switch, Out now, setup and help, and the page outline button (`outline.js`) |
 | `options/` | Settings page |
