@@ -74,6 +74,11 @@
         requestsCollapsed: snap.requestsCollapsed,
         filtered: snap.filtered,
         states,
+        // How many cards the page was showing (no names), kept with the history row if a pass is cleared.
+        counts: {
+          active: snap.cards.filter((c) => c.status === "active").length,
+          waiting: snap.cards.filter((c) => c.status === "waiting").length,
+        },
         passDetails,
       };
     },

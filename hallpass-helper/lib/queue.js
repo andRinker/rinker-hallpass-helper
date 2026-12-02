@@ -82,24 +82,50 @@ export function dueToEnd(settings, now = Date.now()) {
 //  - Promotes a waiting pass to active (starting its timer now) as soon as HallPass moves it to Active.
 //  - Clears an active or waiting pass that disappeared (e.g. ended or rejected manually in HallPass),
 //    respecting a creation grace period and skipping reconciliation whenever filters/collapse hide cards.
+//  - Never believes a single "missing" look. A pass is only cleared when it is missing on one look and still
+//    missing on a later look at least `confirmMs` afterwards, with no look in between that saw it or that
+//    couldn't read the page. A page that is mid-refresh, asleep or showing something else therefore can't
+//    make the helper think a student's pass was ended when it wasn't.
 export function reconcilePasses(
   outPasses = [],
   screen = {},
-  { now = Date.now(), graceMs = 12000, lane = "hallpass" } = {},
+  { now = Date.now(), graceMs = 12000, confirmMs = 20000, lane = "hallpass" } = {},
 ) {
-  if (!outPasses.length || !screen?.supported || screen.filtered) {
-    return { outPasses, promoted: [], cleared: [], changed: false };
+  if (!outPasses.length) return { outPasses, promoted: [], cleared: [], changed: false };
+  if (!screen?.supported || screen.filtered) {
+    // A look that couldn't read the page restarts the "missing" count for every pass.
+    const reset = outPasses.map(forgetMissing);
+    const changed = reset.some((p, i) => p !== outPasses[i]);
+    return { outPasses: changed ? reset : outPasses, promoted: [], cleared: [], changed };
   }
   const states = screen.states ?? {};
   const next = [];
   const promoted = [];
   const cleared = [];
+  let changed = false;
+
+  // Decides one pass that looks missing: first sighting is only noted, a later one (>= confirmMs) clears it.
+  const missingAgain = (pass) => {
+    if (!Number.isFinite(pass.missingSince)) {
+      next.push({ ...pass, missingSince: now });
+      changed = true;
+    } else if (now - pass.missingSince >= confirmMs) {
+      cleared.push(pass);
+    } else {
+      next.push(pass);
+    }
+  };
+  const seenOrUnsure = (pass) => {
+    const kept = forgetMissing(pass);
+    if (kept !== pass) changed = true;
+    next.push(kept);
+  };
 
   for (const pass of outPasses) {
     const seen = states[pass.id];
     if (isWaitingPass(pass)) {
       if (seen === "active") {
-        const updated = { ...pass, status: "active", startedAt: now, blockerLabel: "", etaText: "", endFailed: undefined };
+        const updated = { ...forgetMissing(pass), status: "active", startedAt: now, blockerLabel: "", etaText: "", endFailed: undefined };
         next.push(updated);
         promoted.push(updated);
       } else if (
@@ -107,16 +133,16 @@ export function reconcilePasses(
         !screen.requestsCollapsed &&
         now - (pass.queuedInHallPassAt ?? pass.startedAt ?? 0) >= graceMs
       ) {
-        cleared.push(pass);
+        missingAgain(pass);
       } else {
-        next.push(pass);
+        seenOrUnsure(pass);
       }
     } else {
       const sameLane = pass.lane === "hallpass" || (!pass.lane && lane === "hallpass");
       if (sameLane && seen === "missing" && now - pass.startedAt >= graceMs) {
-        cleared.push(pass);
+        missingAgain(pass);
       } else {
-        next.push(pass);
+        seenOrUnsure(pass);
       }
     }
   }
@@ -125,6 +151,13 @@ export function reconcilePasses(
     outPasses: next,
     promoted,
     cleared,
-    changed: promoted.length > 0 || cleared.length > 0,
+    changed: changed || promoted.length > 0 || cleared.length > 0,
   };
+}
+
+// The same pass without its "missing on an earlier look" note (and the very same object if it had none).
+function forgetMissing(pass) {
+  if (!("missingSince" in pass)) return pass;
+  const { missingSince: _gone, ...rest } = pass;
+  return rest;
 }

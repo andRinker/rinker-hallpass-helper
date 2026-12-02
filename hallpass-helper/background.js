@@ -223,15 +223,20 @@ function sync() {
 async function reconcileHallPass(s) {
   if (!s.outPasses?.length) return s;
   const tab = await goGuardianTab({ kind: "hallpass" });
-  if (!tab) return s;
-  const screen = await chrome.tabs
-    .sendMessage(tab.id, {
-      type: "read-passes",
-      passes: s.outPasses.map(({ id, student }) => ({ id, student })),
-    })
-    .catch(() => null);
-  if (!screen?.ok || !screen.supported) return s;
-  const res = reconcilePasses(s.outPasses, screen, { now: Date.now(), lane: chosenLane(s) });
+  // A look that couldn't read the page (no tab, asleep, busy, other page) is passed on as "unsupported", so
+  // reconcilePasses restarts its two-look check instead of carrying an old "missing" note forward.
+  const unreadable = { supported: false };
+  const read = tab
+    ? await chrome.tabs
+        .sendMessage(tab.id, {
+          type: "read-passes",
+          passes: s.outPasses.map(({ id, student }) => ({ id, student })),
+        })
+        .catch(() => null)
+    : null;
+  const screen = read?.ok && read.supported ? read : unreadable;
+  const now = Date.now();
+  const res = reconcilePasses(s.outPasses, screen, { now, lane: chosenLane(s) });
   if (!res.changed) return s;
   await saveSettings({ outPasses: res.outPasses });
   for (const p of res.promoted) {
@@ -240,10 +245,17 @@ async function reconcileHallPass(s) {
   for (const p of res.cleared) {
     const what = isWaitingPass(p) ? "waiting pass was cleared" : "pass ended";
     notify("Pass cleared", `${p.label}'s ${what} in HallPass.`);
+    // Name-free evidence of why the helper believed it, so a wrong call can be told apart from a right one.
+    const gap = Number.isFinite(p.missingSince) ? Math.round((now - p.missingSince) / 1000) : null;
+    const c = screen.counts;
+    const evidence =
+      `Not on HallPass's list on two checks${gap != null ? ` ${gap} s apart` : ""}` +
+      (c ? `; the page was showing ${c.active} active and ${c.waiting} waiting passes` : "") +
+      ".";
     await logHistory(
       isWaitingPass(p)
-        ? { kind: "cancelled", label: p.label, destination: p.destination, why: "It left HallPass's waiting line (rejected or cancelled in HallPass)." }
-        : { kind: "ended", label: p.label, destination: p.destination, minutes: Math.round((Date.now() - p.startedAt) / 60000), by: "hand" },
+        ? { kind: "cancelled", label: p.label, destination: p.destination, why: `It left HallPass's waiting line (rejected or cancelled in HallPass). ${evidence}` }
+        : { kind: "ended", label: p.label, destination: p.destination, minutes: Math.round((now - p.startedAt) / 60000), by: "hand", why: evidence },
     );
   }
   return loadSettings();
