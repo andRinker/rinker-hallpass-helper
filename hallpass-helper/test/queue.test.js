@@ -74,18 +74,51 @@ test("reconcilePasses promotes waiting passes to active and clears manually ende
   const activeFresh = { id: "a2", status: "active", startedAt: now - 3000, lane: "hallpass" };
   const popupPass = { id: "p1", status: "active", startedAt: now - 30000, lane: "create" };
 
-  // Promote waiting -> active, clear manually ended activeOld, keep fresh pass (grace) and popup pass.
-  const res = reconcilePasses(
+  // Promote waiting -> active. A pass that looks missing is only noted on the first look, not cleared.
+  const missing = { w1: "active", a1: "missing", a2: "missing", p1: "missing" };
+  const first = reconcilePasses(
     [waiting, activeOld, activeFresh, popupPass],
-    { supported: true, filtered: false, requestsCollapsed: false, states: { w1: "active", a1: "missing", a2: "missing", p1: "missing" } },
+    { supported: true, filtered: false, requestsCollapsed: false, states: missing },
     { now, graceMs: 12000, lane: "hallpass" },
   );
-  assert.equal(res.changed, true);
-  assert.deepEqual(res.promoted.map((p) => p.id), ["w1"]);
-  assert.equal(res.promoted[0].status, "active");
-  assert.equal(res.promoted[0].startedAt, now);
-  assert.deepEqual(res.cleared.map((p) => p.id), ["a1"]);
-  assert.deepEqual(res.outPasses.map((p) => p.id), ["w1", "a2", "p1"]);
+  assert.equal(first.changed, true);
+  assert.deepEqual(first.promoted.map((p) => p.id), ["w1"]);
+  assert.equal(first.promoted[0].status, "active");
+  assert.equal(first.promoted[0].startedAt, now);
+  assert.deepEqual(first.cleared, [], "one missing look never clears a pass");
+  assert.deepEqual(first.outPasses.map((p) => p.id), ["w1", "a1", "a2", "p1"]);
+  assert.equal(first.outPasses.find((p) => p.id === "a1").missingSince, now);
+  assert.equal(first.outPasses.find((p) => p.id === "a2").missingSince, undefined, "fresh pass: still in its grace time");
+  assert.equal(first.outPasses.find((p) => p.id === "p1").missingSince, undefined, "pop-up lane passes are never judged here");
+
+  // A second look straight away (too close) still doesn't clear it.
+  const tooSoon = reconcilePasses(first.outPasses, { supported: true, states: { a1: "missing" } }, { now: now + 5000 });
+  assert.deepEqual(tooSoon.cleared, []);
+  assert.equal(tooSoon.changed, false);
+
+  // Missing again 20 s or more after the first look: now it is cleared.
+  const second = reconcilePasses(first.outPasses, { supported: true, states: { a1: "missing" } }, { now: now + 25000 });
+  assert.deepEqual(second.cleared.map((p) => p.id), ["a1"]);
+  assert.deepEqual(second.outPasses.map((p) => p.id), ["w1", "a2", "p1"]);
+
+  // Seen again in between: the earlier "missing" is forgotten, so a later single miss starts over.
+  const seenAgain = reconcilePasses(first.outPasses, { supported: true, states: { a1: "active" } }, { now: now + 10000 });
+  assert.equal(seenAgain.changed, true);
+  assert.equal(seenAgain.outPasses.find((p) => p.id === "a1").missingSince, undefined);
+  const lateMiss = reconcilePasses(seenAgain.outPasses, { supported: true, states: { a1: "missing" } }, { now: now + 40000 });
+  assert.deepEqual(lateMiss.cleared, []);
+
+  // A look that couldn't read the page (asleep, other page, busy) also forgets the earlier miss.
+  const unreadable = reconcilePasses(first.outPasses, { supported: false }, { now: now + 10000 });
+  assert.equal(unreadable.outPasses.find((p) => p.id === "a1").missingSince, undefined);
+  const afterUnreadable = reconcilePasses(unreadable.outPasses, { supported: true, states: { a1: "missing" } }, { now: now + 40000 });
+  assert.deepEqual(afterUnreadable.cleared, []);
+
+  // Waiting passes get the same two-look check.
+  const waitMiss = reconcilePasses([waiting], { supported: true, requestsCollapsed: false, states: { w1: "missing" } }, { now });
+  assert.deepEqual(waitMiss.cleared, []);
+  const waitGone = reconcilePasses(waitMiss.outPasses, { supported: true, requestsCollapsed: false, states: { w1: "missing" } }, { now: now + 21000 });
+  assert.deepEqual(waitGone.cleared.map((p) => p.id), ["w1"]);
 
   // Never clear anything when page is filtered or unsupported.
   const filteredRes = reconcilePasses(

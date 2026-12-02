@@ -1143,6 +1143,13 @@ try {
     await chrome.storage.local.set({ outPasses: outPasses.map((p) => ({ ...p, startedAt: Date.now() - 30000 })) });
   });
   await cp.evaluate(() => window.__manualEnd("Ava Lee"));
+  // One look that doesn't find Ava is only noted: she stays in "Out now" until a second look 20+ seconds later agrees.
+  await until(async () => typeof (await storage("outPasses")).outPasses?.[0]?.missingSince === "number", "first missing look is noted, not acted on", 20000);
+  check((await storage("outPasses")).outPasses?.[0]?.label === "Ava L.", "contingency (manual end): a single missing look does not clear the pass");
+  await sw.evaluate(async () => {
+    const { outPasses } = await chrome.storage.local.get("outPasses");
+    await chrome.storage.local.set({ outPasses: outPasses.map((p) => ({ ...p, missingSince: Date.now() - 30000 })) });
+  });
   await until(async () => {
     const s = await storage("outPasses");
     return s.outPasses?.length === 1 && s.outPasses[0].label === "Sam C." && s.outPasses[0].status === "active";
