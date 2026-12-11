@@ -68,7 +68,8 @@ const makeWindow = popup(
 );
 
 // Ending a pass on the HallPass site has two ways, and the helper looks at the screen to pick one:
-//  - the student's pass box or card already shows an End Pass button right there: click it;
+//  - the student's card under Active passes has its own End Pass button: click it (first choice);
+//  - any other pass box that shows an End Pass button next to the student: click it;
 //  - otherwise: click the student's button, then End Pass (and Close) inside Pass Details when they show up;
 //  - in the Table view (a row with the name as text and a View button): click that row's View, then End Pass.
 const END_PASS = { classes: BUTTON, name: "End Pass", role: "button", tag: "button" };
@@ -77,8 +78,13 @@ const PASS_DETAILS_CLOSE = { ...CLOSE, context: "Pass Details", requireContext: 
 const optional = (st) => ({ ...st, optional: true });
 const endHallpass = hallpassSite(
   "hallpass",
-  [step("click", "final", { ...END_PASS, near: "{student}" }), optional(step("click", "fixed", PASS_DETAILS_CLOSE))],
+  // First choice: the student's own card under "Active passes" has its End Pass button right on it. One click, no pop-up.
+  [step("click", "final", { ...END_PASS, card: "active", near: "{student}" }), optional(step("click", "fixed", PASS_DETAILS_CLOSE))],
   [
+    {
+      // The same idea, found by looking around the button instead of reading the Active passes cards.
+      steps: [step("click", "final", { ...END_PASS, near: "{student}" }), optional(step("click", "fixed", PASS_DETAILS_CLOSE))],
+    },
     {
       steps: [
         step("click", "student", { classes: BUTTON, name: "{student}", role: "button", tag: "button" }),

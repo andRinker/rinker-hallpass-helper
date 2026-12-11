@@ -93,6 +93,7 @@
           out.push(`  ${i + 1}. [${step.role}] ${R(HPH.stepLabel(step))}${flags.length ? ` (${flags.join(", ")})` : ""}`);
           const bits = [`role=${t.role}`, `tag=${t.tag}`];
           if (t.near) bits.push("near=student");
+          if (t.card) bits.push(`card=${t.card}`);
           if (t.testid) bits.push(`testid=${R(t.testid)}`);
           if (t.classes?.length) bits.push(`classes=${t.classes.map(R).join(".")}`);
           if (t.context) bits.push(`context="${R(t.context)}"`);

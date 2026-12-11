@@ -26,8 +26,18 @@ test("no student name is built in, and ending picks the student", () => {
   assert.equal(BUILTIN_MACROS.endVia.create.opener.steps[0].role, "student");
 });
 
+test("ending on the HallPass site tries the student's Active passes card first", () => {
+  const [card] = [BUILTIN_MACROS.endVia.hallpass.steps];
+  assert.equal(card[0].target.name, "End Pass");
+  assert.equal(card[0].target.card, "active");
+  assert.equal(card[0].target.near, "{student}");
+  assert.equal(card[0].role, "final");
+  // Nothing opens first: that is what makes it the quick way.
+  assert.equal(card.filter((s) => !s.optional).length, 1);
+});
+
 test("ending on the HallPass site has a way for an open pass box and a way for a closed one", () => {
-  const [open, ...others] = [BUILTIN_MACROS.endVia.hallpass.steps, ...BUILTIN_MACROS.endVia.hallpass.alternates.map((a) => a.steps)];
+  const [open, ...others] = BUILTIN_MACROS.endVia.hallpass.alternates.map((a) => a.steps);
   // Pass box already open: End Pass is right there, in the student's own box. Nothing opens it first.
   assert.equal(open[0].target.name, "End Pass");
   assert.equal(open[0].target.near, "{student}");
@@ -64,7 +74,7 @@ test("student and destination boxes are both typed into before picking", () => {
 });
 
 test("ending in the Table view clicks that row's View button, then End Pass", () => {
-  const table = BUILTIN_MACROS.endVia.hallpass.alternates[1].steps;
+  const table = BUILTIN_MACROS.endVia.hallpass.alternates[2].steps;
   assert.equal(table[0].target.name, "View");
   assert.equal(table[0].target.near, "{student}");
   // End Pass is required here (not optional), so a miss is reported instead of looking like success.
