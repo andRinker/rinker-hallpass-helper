@@ -228,7 +228,13 @@
     // student has two active cards, the one that mentions the destination wins.
     if (desc.card === "active") {
       const snap = params.student && HPH.readMyPasses?.();
-      let cards = snap?.supported ? snap.cards.filter((c) => c.status === "active" && HPH.nameMatches(c.text, params.student)) : [];
+      // On the Hallway page the passes are table rows (the whole building's, with ended passes among them): only the
+      // student's rows that are still out count. On the home page they are the cards under "Active passes".
+      let cards = snap?.supported
+        ? snap.page === "hallway"
+          ? (snap.rows ?? []).filter((r) => r.status === "active" && HPH.nameMatches(r.studentText, params.student)).map((r) => ({ el: r.el, text: `${r.studentText} ${r.destination}` }))
+          : snap.cards.filter((c) => c.status === "active" && HPH.nameMatches(c.text, params.student))
+        : [];
       const dest = HPH.normalize(params.destination);
       if (cards.length > 1 && dest) {
         const same = cards.filter((c) => HPH.normalize(c.text).includes(dest));

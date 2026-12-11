@@ -99,8 +99,8 @@
         macros: {},
         lastRun: null,
       });
-      const keep = [s.school, s.teacherName, s.origin, ...s.destinations];
-      return { ok: true, text: HPH.pageOutline({ keep, roster: s.roster, macros: s.macros, lastRun: s.lastRun }) };
+      // The teacher's own name and the school's name are hidden too: this text gets pasted into a chat.
+      return { ok: true, text: HPH.pageOutline({ keep: s.destinations, hide: [s.school, s.teacherName, s.origin], roster: s.roster, macros: s.macros, lastRun: s.lastRun }) };
     },
     snapshot: async ({ isPopup = false } = {}) => {
       const s = await chrome.storage.local.get({

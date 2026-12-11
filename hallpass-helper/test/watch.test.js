@@ -121,7 +121,7 @@ test("a way the helper already has isn't added again, a new one is, and built-in
   // The learned way becomes one more way after the built-in ones.
   const merged = withLearned(BUILTIN_MACROS, first.learned);
   assert.equal(routesOf(merged.endVia.hallpass).length, routesOf(BUILTIN_MACROS.endVia.hallpass).length + 1);
-  assert.equal(routesOf(BUILTIN_MACROS.endVia.hallpass).length, 4, "the built-in macros themselves are not changed");
+  assert.equal(routesOf(BUILTIN_MACROS.endVia.hallpass).length, 5, "the built-in macros themselves are not changed");
   assert.equal(merged.end, merged.endVia.hallpass);
   assert.equal(merged.create, merged.make.hallpass);
   // Nothing learned: the very same objects come back.
@@ -155,6 +155,7 @@ test("the report to paste into a chat hides names, even from a step that was mar
   };
   const text = learnedReport(settings, { version: "0.5.0 tester" });
   assert.ok(!/jordan|miller|\bava\b|\blee\b/i.test(text), text);
+  assert.ok(!/rivera|south/i.test(text), "the teacher's name and the school's name are hidden too");
   assert.ok(/New Pass/.test(text) && /End Pass/.test(text));
   assert.ok(/Xxxxx/.test(text), "the hidden words are shaped like names");
 });

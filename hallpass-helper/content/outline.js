@@ -123,8 +123,8 @@
     return hosts.length ? [`Embedded frames: ${hosts.join(", ")}`] : [];
   }
 
-  HPH.pageOutline = ({ keep = [], roster = [], macros = {}, lastRun = null } = {}) => {
-    const R = (text) => HPH.redact(text, { keep, roster });
+  HPH.pageOutline = ({ keep = [], hide = [], roster = [], macros = {}, lastRun = null } = {}) => {
+    const R = (text) => HPH.redact(text, { keep, hide, roster });
     const out = [
       "HallPass Helper page outline (student and staff names are hidden)",
       `Helper version: ${chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version}`,

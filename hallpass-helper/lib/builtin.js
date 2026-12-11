@@ -71,6 +71,7 @@ const makeWindow = popup(
 //  - the student's card under Active passes has its own End Pass button: click it (first choice);
 //  - any other pass box that shows an End Pass button next to the student: click it;
 //  - otherwise: click the student's button, then End Pass (and Close) inside Pass Details when they show up;
+//  - on the Hallway page: click View on the student's row that is still out, then End Pass;
 //  - in the Table view (a row with the name as text and a View button): click that row's View, then End Pass.
 const END_PASS = { classes: BUTTON, name: "End Pass", role: "button", tag: "button" };
 const CLOSE = { classes: BUTTON, name: "Close", role: "button", tag: "button" };
@@ -89,6 +90,16 @@ const endHallpass = hallpassSite(
       steps: [
         step("click", "student", { classes: BUTTON, name: "{student}", role: "button", tag: "button" }),
         optional(step("click", "fixed", { ...END_PASS, context: "Pass Details", requireContext: true, near: "{student}" }, undefined, { commit: true })),
+        optional(step("click", "fixed", PASS_DETAILS_CLOSE)),
+      ],
+    },
+    // The Hallway page (and any Table view): the whole building's list, with ended passes still in it. Click View
+    // on the student's row that is still out (Active, Overtime or Expired, and the one for this destination if
+    // there are two), then End Pass in Pass Details. The View button shows only on rows that count.
+    {
+      steps: [
+        step("click", "fixed", { classes: BUTTON, name: "View", role: "button", tag: "button", card: "active", near: "{student}" }),
+        step("click", "fixed", { ...END_PASS, context: "Pass Details", requireContext: true, near: "{student}" }, undefined, { commit: true }),
         optional(step("click", "fixed", PASS_DETAILS_CLOSE)),
       ],
     },

@@ -201,6 +201,7 @@
         if (cells.length <= Math.max(sc, tc)) continue;
         const statusText = clean(cells[tc].textContent);
         rows.push({
+          el: tr,
           studentText: textWithSpaces(cells[sc], 120),
           destination: dc >= 0 && cells[dc] ? clean(cells[dc].textContent) : "",
           status: /\bended\b/i.test(statusText) ? "ended" : /\b(?:active|overtime|expired)\b/i.test(statusText) ? "active" : "other",
