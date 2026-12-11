@@ -35,12 +35,12 @@
       if (!opener) return { ok: false, reason: "not-taught" };
       return HPH.runMacro(opener, { student });
     },
-    "end-pass": async ({ student, method }) => {
+    "end-pass": async ({ student, method, destination }) => {
       if (teaching()) return { ok: false, reason: "teaching" };
       const { end, endVia } = await getMacros();
       const macro = method ? endVia?.[method] : end;
       if (!macro) return { ok: false, reason: "no-end-macro" };
-      return HPH.runMacro(macro, { student });
+      return HPH.runMacro(macro, { student, destination });
     },
     // Read-only check of whether tracked students are currently Active, Waiting for Approval, or gone from My passes.
     "read-passes": async ({ passes = [] } = {}) => {

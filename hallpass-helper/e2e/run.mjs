@@ -93,7 +93,7 @@ try {
   builtIn.make.hallpass.steps.length === 10 &&
     builtIn.make.create.steps.length === 10 &&
     builtIn.endVia.hallpass.steps.length === 2 &&
-    builtIn.endVia.hallpass.alternates?.length === 2 &&
+    builtIn.endVia.hallpass.alternates?.length === 3 &&
     builtIn.endVia.create.opener,
   "built in: both ways of making and ending are installed on their own, with a way for an open pass box, a closed one, and the Table view",
 );
@@ -547,7 +547,7 @@ try {
   await bReset([["Jordan Miller", "Library"], ["Ava Lee", "Nurse"]]);
   await bp.click("#list li:nth-child(2) button");
   r = await bEnd();
-  check(r?.ok && r.route === 1 && (await bState()) === "Jordan Miller:Library", "built-in end: pass box already open, End Pass clicked straight away", JSON.stringify(r));
+  check(r?.ok && r.route === 2 && (await bState()) === "Jordan Miller:Library", "built-in end: pass box already open, End Pass clicked straight away", JSON.stringify(r));
   await bReset([["Jordan Miller", "Library"], ["Ava Lee", "Nurse"]]);
   await bp.click("#list li:nth-child(1) button");
   r = await bEnd();
@@ -581,7 +581,7 @@ try {
       const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/table-fixture" });
       return chrome.tabs.sendMessage(t.id, { type: "end-pass", method: "hallpass", student: { first: "Demo", last: "Bravo" } });
     });
-    check(res?.reason === "stuck" && (res.notes ?? []).some((n) => /Way 3 got stuck at step 2/.test(n)), "real Table view: the student's row View button is found (the Table way gets to step 2)", JSON.stringify(res));
+    check(res?.reason === "stuck" && (res.notes ?? []).some((n) => /Way 4 got stuck at step 2/.test(n)), "real Table view: the student's row View button is found (the Table way gets to step 2)", JSON.stringify(res));
     check(res?.step === 2 && /End Pass/.test(res?.label ?? ""), "real Table view: the stuck report names the way that got furthest (End Pass), not the last way tried", JSON.stringify(res));
     await tp.close();
     await bp.bringToFront();
@@ -800,8 +800,8 @@ try {
   });
   check(
     edgeDiag1?.ok &&
-      /\[end via hallpass\][\s\S]*Way 1 of 3[\s\S]*1\. \[final\] Click "End Pass": READY \(1 match\)/.test(edgeDiag1.report) &&
-      /Way 2 of 3[\s\S]*2\. \[fixed\] Click "End Pass" \(optional\): READY \(1 match\)/.test(edgeDiag1.report) &&
+      /\[end via hallpass\][\s\S]*Way 1 of 4[\s\S]*1\. \[final\] Click "End Pass": READY \(1 match\)/.test(edgeDiag1.report) &&
+      /Way 3 of 4[\s\S]*2\. \[fixed\] Click "End Pass" \(optional\): READY \(1 match\)/.test(edgeDiag1.report) &&
       /4\. \[student\] Type "\{student\}" in "Select student": not on screen \(0\)/.test(edgeDiag1.report),
     "real-DOM bug fixes: End Pass resolves cleanly to foreground Pass Details (no ambiguity) and type step ignores button[role=combobox]",
     edgeDiag1?.report,
@@ -905,6 +905,30 @@ try {
     "real campus post-override fixture: Student Delta promoted to active under Active passes with zero blockers",
     JSON.stringify(actPasses),
   );
+  // Ending from the real Active passes cards (saved from the real page): each card has its own End Pass button, beside
+  // the card's big button. The helper must click the right student's End Pass straight away, as its first way.
+  {
+    const realMacros = await panel.evaluate(async () => (await import("../lib/builtin.js")).BUILTIN_MACROS);
+    await setMacros(realMacros);
+    await fxp.bringToFront();
+    await fxp.evaluate(() => {
+      window.__ended = [];
+      document.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (b && /^End Pass$/i.test(b.innerText.trim())) window.__ended.push(b.parentElement.parentElement.innerText.replace(/\s+/g, " ").trim().slice(0, 40));
+      }, true);
+    });
+    const endRes = await sw.evaluate(async () => {
+      const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/fx-active" });
+      return chrome.tabs.sendMessage(t.id, { type: "end-pass", method: "hallpass", student: { first: "Demo", last: "India" } });
+    });
+    const ended = await fxp.evaluate(() => window.__ended);
+    check(
+      endRes?.ok && endRes.route === 1 && ended.length === 1 && /Demo India/.test(ended[0]) && !/Delta|Hotel|Juliet/.test(ended[0]),
+      "real Active passes cards: End Pass on the student's own card is clicked first, no other student touched",
+      JSON.stringify({ endRes, ended }),
+    );
+  }
   await fxp.close();
 
   // --- Phase 2 Full Interactive Contingency Engine E2E (using real BUILTIN_MACROS + real GoGuardian blocker shapes) ---

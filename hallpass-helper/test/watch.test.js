@@ -121,7 +121,7 @@ test("a way the helper already has isn't added again, a new one is, and built-in
   // The learned way becomes one more way after the built-in ones.
   const merged = withLearned(BUILTIN_MACROS, first.learned);
   assert.equal(routesOf(merged.endVia.hallpass).length, routesOf(BUILTIN_MACROS.endVia.hallpass).length + 1);
-  assert.equal(routesOf(BUILTIN_MACROS.endVia.hallpass).length, 3, "the built-in macros themselves are not changed");
+  assert.equal(routesOf(BUILTIN_MACROS.endVia.hallpass).length, 4, "the built-in macros themselves are not changed");
   assert.equal(merged.end, merged.endVia.hallpass);
   assert.equal(merged.create, merged.make.hallpass);
   // Nothing learned: the very same objects come back.
