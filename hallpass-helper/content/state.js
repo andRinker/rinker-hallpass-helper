@@ -182,16 +182,65 @@
     return { found: true, cards };
   }
 
+  // The Hallway page (campus.goguardian.com/hallway) lists the whole building's passes in a table (Student, Origin,
+  // Destination, Status, ...) beside the same Waiting-for-approval cards, with no "Active passes" section. Reads that
+  // table: a pass shows as "active" (Active, Overtime or Expired: still out) or "ended". Anything else is "other".
+  function readHallwayTable() {
+    const tables = [...document.querySelectorAll("table")].filter(
+      (tb) => HPH.visible(tb) && !tb.closest("[data-hph-ui]") && !tb.closest("[role=dialog], [role=alertdialog]"),
+    );
+    for (const tb of tables) {
+      const heads = [...tb.querySelectorAll("thead th, tr:first-child th")].map((th) => clean(th.textContent).toLowerCase());
+      const col = (word) => heads.findIndex((h) => h.startsWith(word));
+      const [sc, dc, tc] = [col("student"), col("destination"), col("status")];
+      if (sc < 0 || tc < 0) continue;
+      const rows = [];
+      for (const tr of tb.querySelectorAll("tbody tr")) {
+        if (!HPH.visible(tr)) continue;
+        const cells = [...tr.children];
+        if (cells.length <= Math.max(sc, tc)) continue;
+        const statusText = clean(cells[tc].textContent);
+        rows.push({
+          studentText: textWithSpaces(cells[sc], 120),
+          destination: dc >= 0 && cells[dc] ? clean(cells[dc].textContent) : "",
+          status: /\bended\b/i.test(statusText) ? "ended" : /\b(?:active|overtime|expired)\b/i.test(statusText) ? "active" : "other",
+        });
+      }
+      return { found: true, rows };
+    }
+    return { found: false, rows: [] };
+  }
+
   // Reads the visible "My passes" cards (Active passes + Pass waiting for approval) on campus.goguardian.com
   // and mock HallPass pages. Strictly read-only. Only reports `supported: true` when the real card container
   // or empty-state heading is confirmed present, so layout changes never cause false missing-pass clears.
+  // `page` is "home" (my own classroom's cards) or "hallway" (the building-wide table, with `rows`).
   HPH.readMyPasses = () => {
-    const headings = [...document.querySelectorAll("h2, h3, [role=heading]")].filter(
+    const headings = [...document.querySelectorAll("h2, h3, h4, [role=heading]")].filter(
       (el) => HPH.visible(el) && !el.closest("[data-hph-ui]") && !el.closest("[role=dialog], [role=alertdialog]"),
     );
 
     const activeHeading = headings.find((h) => /^active passes$/i.test(clean(h.textContent)));
     const waitingHeading = headings.find((h) => /\bpass(?:es)?\s+waiting for approval\b/i.test(clean(h.textContent)));
+
+    const requestsCollapsed = [...document.querySelectorAll("button, [role=button]")].some(
+      (b) => HPH.visible(b) && !b.closest("[data-hph-ui]") && /^show requests$/i.test(HPH.accessibleName(b)),
+    );
+
+    // Never treat a student as missing if the teacher has typed into a search filter on the page.
+    const filtered = [...document.querySelectorAll('input[type=search], input[aria-label*="Search" i]')].some(
+      (inp) => !inp.closest("[data-hph-ui]") && !inp.closest("[role=dialog]") && HPH.visible(inp) && inp.value.trim().length > 0,
+    );
+
+    // No "Active passes" section and not on the teacher's own pages: this may be the Hallway page.
+    const path = globalThis.location?.pathname ?? "";
+    if (!activeHeading && !/^\/hall-pass\b/.test(path)) {
+      const table = readHallwayTable();
+      if (table.found) {
+        const waitingSec = waitingHeading ? sectionCardsAfter(waitingHeading, "waiting") : { found: false, cards: [] };
+        return { supported: true, page: "hallway", requestsCollapsed, filtered, cards: waitingSec.cards, rows: table.rows };
+      }
+    }
 
     if (!activeHeading && !waitingHeading) {
       return { supported: false, requestsCollapsed: false, filtered: false, cards: [] };
@@ -204,36 +253,42 @@
       return { supported: false, requestsCollapsed: false, filtered: false, cards: [] };
     }
 
-    const requestsCollapsed = [...document.querySelectorAll("button, [role=button]")].some(
-      (b) => HPH.visible(b) && !b.closest("[data-hph-ui]") && /^show requests$/i.test(HPH.accessibleName(b)),
-    );
-
-    // Never treat a student as missing if the teacher has typed into a search filter on the page.
-    const filtered = [...document.querySelectorAll('input[type=search], input[aria-label*="Search" i]')].some(
-      (inp) => !inp.closest("[data-hph-ui]") && !inp.closest("[role=dialog]") && HPH.visible(inp) && inp.value.trim().length > 0,
-    );
-
     return {
       supported: true,
+      page: "home",
       requestsCollapsed,
       filtered,
       cards: [...waitingSec.cards, ...activeSec.cards],
     };
   };
 
+  // Where one tracked student's pass is, as read from either page. "active" and "waiting" are positive sightings.
+  // On the home page a missing card is "missing". On the Hallway page absence proves nothing (the table is
+  // building-wide and may hold only part of the list), so only a row saying "ended" is "ended", else "unknown".
+  // `destination` (optional) must match for an "ended" row, so an older pass to somewhere else doesn't count.
+  HPH.passStateFor = (snap, student, destination = "") => {
+    const cards = snap.cards.filter((c) => HPH.nameMatches(c.text, student));
+    if (cards.some((c) => c.status === "active")) return "active";
+    if (snap.page !== "hallway") return cards.some((c) => c.status === "waiting") ? "waiting" : "missing";
+    const rows = (snap.rows ?? []).filter((r) => HPH.nameMatches(r.studentText, student));
+    if (rows.some((r) => r.status === "active")) return "active";
+    if (cards.some((c) => c.status === "waiting")) return "waiting";
+    const want = HPH.normalize(destination);
+    const same = (r) => !want || HPH.normalize(r.destination).includes(want) || want.includes(HPH.normalize(r.destination));
+    return rows.some((r) => r.status === "ended" && same(r)) ? "ended" : "unknown";
+  };
+
   HPH.findStudentPass = (student) => {
     const snap = HPH.readMyPasses();
     if (!snap.supported) return { supported: false, requestsCollapsed: false, filtered: false, status: "unknown" };
+    const state = HPH.passStateFor(snap, student);
     const matches = snap.cards.filter((c) => HPH.nameMatches(c.text, student));
-    const active = matches.find((c) => c.status === "active");
-    const waiting = matches.find((c) => c.status === "waiting");
-    const status = active ? "active" : waiting ? "waiting" : "missing";
     return {
       supported: true,
       requestsCollapsed: snap.requestsCollapsed,
       filtered: snap.filtered,
-      status,
-      card: active ?? waiting ?? null,
+      status: state === "ended" ? "missing" : state,
+      card: matches.find((c) => c.status === "active") ?? matches.find((c) => c.status === "waiting") ?? null,
     };
   };
 
@@ -281,7 +336,8 @@
       if (!snap.supported) return "";
       const active = snap.cards.filter((c) => c.status === "active").length;
       const waiting = snap.cards.filter((c) => c.status === "waiting").length;
-      return `${active}:${waiting}:${snap.requestsCollapsed ? 1 : 0}:${snap.filtered ? 1 : 0}`;
+      const rows = (snap.rows ?? []).map((r) => r.status[0]).join("");
+      return `${snap.page}:${active}:${waiting}:${snap.requestsCollapsed ? 1 : 0}:${snap.filtered ? 1 : 0}:${rows}`;
     };
 
     const schedulePing = () => {

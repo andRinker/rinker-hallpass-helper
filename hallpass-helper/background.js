@@ -230,7 +230,7 @@ async function reconcileHallPass(s) {
     ? await chrome.tabs
         .sendMessage(tab.id, {
           type: "read-passes",
-          passes: s.outPasses.map(({ id, student }) => ({ id, student })),
+          passes: s.outPasses.map(({ id, student, destination }) => ({ id, student, destination })),
         })
         .catch(() => null)
     : null;
@@ -249,7 +249,9 @@ async function reconcileHallPass(s) {
     const gap = Number.isFinite(p.missingSince) ? Math.round((now - p.missingSince) / 1000) : null;
     const c = screen.counts;
     const evidence =
-      `Not on HallPass's list on two checks${gap != null ? ` ${gap} s apart` : ""}` +
+      (screen.page === "hallway"
+        ? `The Hallway list showed it as Ended on two checks${gap != null ? ` ${gap} s apart` : ""}`
+        : `Not on HallPass's list on two checks${gap != null ? ` ${gap} s apart` : ""}`) +
       (c ? `; the page was showing ${c.active} active and ${c.waiting} waiting passes` : "") +
       ".";
     await logHistory(

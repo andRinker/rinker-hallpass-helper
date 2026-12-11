@@ -48,12 +48,7 @@
       const snap = HPH.readMyPasses?.();
       if (!snap?.supported) return { ok: true, supported: false, requestsCollapsed: false, filtered: false, states: {} };
       const states = {};
-      for (const p of passes) {
-        const matches = snap.cards.filter((c) => HPH.nameMatches(c.text, p.student));
-        const active = matches.find((c) => c.status === "active");
-        const waiting = matches.find((c) => c.status === "waiting");
-        states[p.id] = active ? "active" : waiting ? "waiting" : "missing";
-      }
+      for (const p of passes) states[p.id] = HPH.passStateFor(snap, p.student, p.destination);
       const details = HPH.readPassDetails?.();
       const passDetails = details
         ? {
@@ -71,12 +66,13 @@
       return {
         ok: true,
         supported: true,
+        page: snap.page,
         requestsCollapsed: snap.requestsCollapsed,
         filtered: snap.filtered,
         states,
         // How many cards the page was showing (no names), kept with the history row if a pass is cleared.
         counts: {
-          active: snap.cards.filter((c) => c.status === "active").length,
+          active: snap.page === "hallway" ? snap.rows.filter((r) => r.status === "active").length : snap.cards.filter((c) => c.status === "active").length,
           waiting: snap.cards.filter((c) => c.status === "waiting").length,
         },
         passDetails,

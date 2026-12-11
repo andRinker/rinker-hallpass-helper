@@ -137,6 +137,35 @@ test("reconcilePasses promotes waiting passes to active and clears manually ende
   assert.equal(collapsedRes.changed, false);
 });
 
+test("Hallway page: only a row saying Ended counts as gone; a student not listed there proves nothing", () => {
+  const now = 100000;
+  const pass = { id: "a1", status: "active", startedAt: now - 60000, lane: "hallpass" };
+  const look = (state, at) => reconcilePasses(at.passes, { supported: true, page: "hallway", states: { a1: state } }, { now: at.now });
+
+  // "unknown" (not in the building list) never starts the clock, however often it happens.
+  let res = look("unknown", { passes: [pass], now });
+  assert.equal(res.changed, false);
+  res = look("unknown", { passes: res.outPasses, now: now + 60000 });
+  assert.deepEqual(res.cleared, []);
+
+  // "ended" is the positive signal, and still needs two looks 20 s apart.
+  const first = look("ended", { passes: [pass], now });
+  assert.deepEqual(first.cleared, []);
+  assert.equal(first.outPasses[0].missingSince, now);
+  // An "unknown" look in between (e.g. the table was filtered or paged) forgets it.
+  const between = look("unknown", { passes: first.outPasses, now: now + 10000 });
+  assert.equal(between.outPasses[0].missingSince, undefined);
+  const again = look("ended", { passes: between.outPasses, now: now + 40000 });
+  assert.deepEqual(again.cleared, []);
+  const done = look("ended", { passes: again.outPasses, now: now + 70000 });
+  assert.deepEqual(done.cleared.map((p) => p.id), ["a1"]);
+
+  // Seen Active on the Hallway page keeps it and forgets an earlier "ended".
+  const seen = look("active", { passes: first.outPasses, now: now + 30000 });
+  assert.deepEqual(seen.cleared, []);
+  assert.equal(seen.outPasses[0].missingSince, undefined);
+});
+
 test("each destination can have its own end time; others use the usual time", () => {
   const settings = { autoEndMinutes: 7, endMinutesByDestination: { water: 3, "6th grade bathroom": 10 } };
   assert.equal(destinationKey("  Water "), "water");

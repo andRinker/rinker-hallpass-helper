@@ -99,6 +99,9 @@ export function reconcilePasses(
     return { outPasses: changed ? reset : outPasses, promoted: [], cleared: [], changed };
   }
   const states = screen.states ?? {};
+  // "missing" (home page: its card isn't there) and "ended" (Hallway page: its row says Ended) both count as gone.
+  // "unknown" (Hallway page: not listed, which proves nothing) is a look that can't tell, like an unreadable page.
+  const goneOn = (id) => states[id] === "missing" || states[id] === "ended";
   const next = [];
   const promoted = [];
   const cleared = [];
@@ -129,7 +132,7 @@ export function reconcilePasses(
         next.push(updated);
         promoted.push(updated);
       } else if (
-        seen === "missing" &&
+        goneOn(pass.id) &&
         !screen.requestsCollapsed &&
         now - (pass.queuedInHallPassAt ?? pass.startedAt ?? 0) >= graceMs
       ) {
@@ -139,7 +142,7 @@ export function reconcilePasses(
       }
     } else {
       const sameLane = pass.lane === "hallpass" || (!pass.lane && lane === "hallpass");
-      if (sameLane && seen === "missing" && now - pass.startedAt >= graceMs) {
+      if (sameLane && goneOn(pass.id) && now - pass.startedAt >= graceMs) {
         missingAgain(pass);
       } else {
         seenOrUnsure(pass);
