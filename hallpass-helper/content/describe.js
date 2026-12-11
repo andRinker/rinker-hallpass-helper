@@ -219,8 +219,22 @@
     }
     // "near" (or a context that mentions the student) keeps only controls that sit in the student's own
     // row, card or pass box, wherever that is in the list.
-    if (params.student && (desc.near === "{student}" || desc.context?.includes("{student}"))) {
+    if (!desc.card && params.student && (desc.near === "{student}" || desc.context?.includes("{student}"))) {
       els = els.filter((el) => HPH.nameMatches(HPH.contextOf(el), params.student) || HPH.nearStudent(el, params.student));
+    }
+    // `card: "active"` keeps only buttons inside the student's own card under "Active passes" on the HallPass home
+    // page (the same cards the helper reads to see who is out). The card is found by the words in it, read with
+    // spaces between pieces, so it works however the page lays the name and destination out. When the same
+    // student has two active cards, the one that mentions the destination wins.
+    if (desc.card === "active") {
+      const snap = params.student && HPH.readMyPasses?.();
+      let cards = snap?.supported ? snap.cards.filter((c) => c.status === "active" && HPH.nameMatches(c.text, params.student)) : [];
+      const dest = HPH.normalize(params.destination);
+      if (cards.length > 1 && dest) {
+        const same = cards.filter((c) => HPH.normalize(c.text).includes(dest));
+        if (same.length) cards = same;
+      }
+      els = els.filter((el) => !el.closest(DIALOG) && cards.some((c) => c.el.contains(el)));
     }
     // When a modal dialog is open and the same control appears both inside it and behind it (e.g. End Pass
     // on both Pass Details and the active pass card behind the backdrop), prefer the foreground dialog.

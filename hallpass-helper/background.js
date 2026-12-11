@@ -609,7 +609,7 @@ async function endVia(pass, settings, lane) {
     if (!opened.ok) return { status: "failed", why: opened.why, ...(await captureFailure(found.opener, { goal: "end", lane: kind, result: { reason: "window-not-opened" } })) };
     tab = opened.tab;
   }
-  let result = await inTab(tab, { type: "end-pass", method: kind, student: pass.student });
+  let result = await inTab(tab, { type: "end-pass", method: kind, student: pass.student, destination: pass.destination });
   // The window may close itself once the pass is ended, which cuts the reply off.
   if (!result && kind === "create" && (await readyTab({ kind: "create" })).state === "closed") result = { ok: true };
   if (TRY_LATER.has(result?.reason)) return { status: "later", result };
