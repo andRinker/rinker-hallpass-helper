@@ -584,6 +584,61 @@ try {
     check(res?.reason === "stuck" && (res.notes ?? []).some((n) => /Way 4 got stuck at step 2/.test(n)), "real Table view: the student's row View button is found (the Table way gets to step 2)", JSON.stringify(res));
     check(res?.step === 2 && /End Pass/.test(res?.label ?? ""), "real Table view: the stuck report names the way that got furthest (End Pass), not the last way tried", JSON.stringify(res));
     await tp.close();
+    // The same saved page served as the Hallway page: a read-only look at it, as the helper's checks do. Present students
+    // are "active" (Active, Overtime or Expired rows), a student that isn't listed is "unknown" (never "missing"), and only
+    // a row that says Ended is "ended", and only for the same destination.
+    await ctx.route("https://campus.goguardian.com/hallway", (route) => route.fulfill({ contentType: "text/html", body: tableHtml }));
+    const hp = await ctx.newPage();
+    watch(hp, "hallway-fixture");
+    await hp.goto("https://campus.goguardian.com/hallway");
+    await hp.evaluate(() => {
+      const body = document.querySelector("tbody");
+      const row = (name, dest, status) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td><span>${name}</span></td><td>Demo Origin</td><td>${dest}</td><td><span>${status}</span></td><td>11/30/26 12:00 PM</td><td><button>View</button></td>`;
+        body.append(tr);
+      };
+      row("Demo Zulu", "6th Grade Bathroom", "Ended");
+      row("Demo Yankee", "6th Grade Bathroom", "Ended");
+      row("Demo Yankee", "8th Grade Bathroom", "Active (01:00)");
+    });
+    await until(async () => {
+      const r = await sw.evaluate(async () => {
+        const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/hallway" });
+        return t ? chrome.tabs.sendMessage(t.id, { type: "ping" }).catch(() => null) : null;
+      });
+      return r?.ok;
+    }, "hallway fixture ready");
+    const hall = await sw.evaluate(async () => {
+      const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/hallway" });
+      return chrome.tabs.sendMessage(t.id, {
+        type: "read-passes",
+        passes: [
+          { id: "act", student: { first: "Demo", last: "Bravo" }, destination: "7th Grade Bathroom" },
+          { id: "over", student: { first: "Demo", last: "Quebec" }, destination: "8th Grade Bathroom" },
+          { id: "exp", student: { first: "Demo", last: "Sierra" }, destination: "8th Grade Bathroom" },
+          { id: "none", student: { first: "Demo", last: "Nobody" }, destination: "6th Grade Bathroom" },
+          { id: "end", student: { first: "Demo", last: "Zulu" }, destination: "6th Grade Bathroom" },
+          { id: "endOther", student: { first: "Demo", last: "Zulu" }, destination: "Library" },
+          { id: "newer", student: { first: "Demo", last: "Yankee" }, destination: "8th Grade Bathroom" },
+        ],
+      });
+    });
+    check(
+      hall?.ok &&
+        hall.supported &&
+        hall.page === "hallway" &&
+        hall.states.act === "active" &&
+        hall.states.over === "active" &&
+        hall.states.exp === "active" &&
+        hall.states.none === "unknown" &&
+        hall.states.end === "ended" &&
+        hall.states.endOther === "unknown" &&
+        hall.states.newer === "active",
+      "Hallway page: Active/Overtime/Expired rows count as present, an unlisted student is 'unknown', only a matching Ended row is 'ended'",
+      JSON.stringify(hall),
+    );
+    await hp.close();
     await bp.bringToFront();
   }
   // Read-only self-check (dry run) and scrubbed DOM snapshot exporter against the built-in mock page.

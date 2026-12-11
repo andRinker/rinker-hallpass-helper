@@ -13,7 +13,7 @@ The helper does two things:
 
 The helper already knows HallPass's screens. The steps for making and ending a pass, both ways, are built in, so there is nothing to teach. If GoGuardian changes how its pages look, the built-in steps get updated in a new download.
 
-**This is the tester version (0.6.8).** It doesn't follow one fixed recording click by click. It looks at the screen first, and it knows more than one way to do each job:
+**This is the tester version (0.6.9).** It doesn't follow one fixed recording click by click. It looks at the screen first, and it knows more than one way to do each job:
 
 - **Look before clicking.** Before a step, the helper checks what's on screen. If the pass form is already open it doesn't click New Pass again. If the student is already picked, it doesn't pick again. If a leftover Pass Details panel is open, it closes it first.
 - **Finds the student wherever they are.** The student's row is found by name, whether they're first, third or far down a long list (it scrolls if the list only draws what's on screen), and the helper only touches buttons inside the student's own row or pass box, never another student's.
@@ -42,7 +42,7 @@ The helper already knows HallPass's screens. The steps for making and ending a p
 
 ## At school: setting it up
 
-1. **Get the files:** to try the tester version, download <https://github.com/andRinker/rinker-hallpass-helper/archive/refs/heads/tester.zip>. (The normal version is on the repo's front page under **Code → Download ZIP**.) The header at the top of the side panel says which one you have: "0.6.8 tester" or "stable". You can do this at school, or at home and then email or Drive the .zip to your school account. There's no student data in it.
+1. **Get the files:** to try the tester version, download <https://github.com/andRinker/rinker-hallpass-helper/archive/refs/heads/tester.zip>. (The normal version is on the repo's front page under **Code → Download ZIP**.) The header at the top of the side panel says which one you have: "0.6.9 tester" or "stable". You can do this at school, or at home and then email or Drive the .zip to your school account. There's no student data in it.
 2. **Unzip it:** right-click the .zip and choose **Extract All**. Chrome can't load an extension from inside a .zip.
 3. **Load it:** go to `chrome://extensions`, turn on **Developer mode** (top right), and click **Load unpacked**. Open the extracted folder and keep going until you reach the folder named **`hallpass-helper`**: the one with `manifest.json` directly inside it. Choose that folder.
    - On Windows the path usually looks like `Downloads\rinker-hallpass-helper-tester\rinker-hallpass-helper-tester\hallpass-helper` (the middle part is the name of the branch you downloaded, such as `tester` or `stable`).
