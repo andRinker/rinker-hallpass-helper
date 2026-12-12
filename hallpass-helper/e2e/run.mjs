@@ -93,9 +93,9 @@ try {
   builtIn.make.hallpass.steps.length === 10 &&
     builtIn.make.create.steps.length === 10 &&
     builtIn.endVia.hallpass.steps.length === 2 &&
-    builtIn.endVia.hallpass.alternates?.length === 3 &&
+    builtIn.endVia.hallpass.alternates?.length === 4 &&
     builtIn.endVia.create.opener,
-  "built in: both ways of making and ending are installed on their own, with a way for an open pass box, a closed one, and the Table view",
+  "built in: both ways of making and ending are installed on their own, with a way for an open pass box, a closed one, and the Hallway page, and the Table view",
 );
   // Steps recorded on the mock pages stand in for the real built-in ones; macrosOverride keeps the build from replacing them.
   await sw.evaluate((macros) => chrome.storage.local.set({ macros, macrosOverride: true }), fixture);
@@ -267,6 +267,7 @@ try {
     new RegExp(`\\b${n}\\b`, "i").test(outline),
   );
   check(leaked.length === 0, "outline: no student or staff names", `leaked: ${leaked.join(", ")}`);
+  check(!/rivera|middle school south/i.test(outline), "outline: the teacher's own name and the school's name are hidden too");
   check(/New Pass/.test(outline) && /Search students/.test(outline) && /Active Passes/.test(outline), "outline: keeps the UI words");
   check(/Site: campus\.goguardian\.com/.test(outline), "outline: names the site");
   if (shotsDir) {
@@ -641,6 +642,69 @@ try {
     await hp.close();
     await bp.bringToFront();
   }
+  // Ending from the Hallway page. The list is the whole building's, so the same student can have an old Ended row and a
+  // current Active row (even two destinations): the helper must open the right row's View, never an ended one.
+  {
+    const hallHtml = `<!doctype html><html><body>
+      <header><button>New Pass</button></header>
+      <main><h3>Hallway</h3><input type="search" aria-label="Search passes" />
+      <table><thead><tr><th><button aria-label="Student: sort ascending"><span>Student</span></button></th><th>Origin</th><th>Destination</th><th>Status</th><th>Timestamp</th><th></th></tr></thead>
+      <tbody id="rows"></tbody></table></main><div id="host"></div>
+      <script>
+        window.__log = [];
+        const rows = [
+          { id: 1, who: "Demo Zulu", dest: "6th Grade Bathroom", status: "Ended" },
+          { id: 2, who: "Demo Zulu", dest: "6th Grade Bathroom", status: "Active (02:00)" },
+          { id: 3, who: "Demo Yankee", dest: "8th Grade Bathroom", status: "Active (03:00)" },
+          { id: 4, who: "Demo Yankee", dest: "Library", status: "Expired" },
+          { id: 5, who: "Demo Xray", dest: "Library", status: "Ended" },
+        ];
+        const draw = () => {
+          document.querySelector("#rows").innerHTML = "";
+          for (const r of rows) {
+            const tr = document.createElement("tr");
+            tr.innerHTML = '<td><span class="n"></span></td><td>Demo Origin</td><td class="d"></td><td><span class="s"></span></td><td>11/30/26 12:00 PM</td><td><button type="button" class="inline-flex items-center justify-center whitespace-nowrap">View</button></td>';
+            tr.querySelector(".n").textContent = r.who; tr.querySelector(".d").textContent = r.dest; tr.querySelector(".s").textContent = r.status;
+            tr.querySelector("button").addEventListener("click", () => open(r));
+            document.querySelector("#rows").append(tr);
+          }
+        };
+        const open = (r) => {
+          window.__log.push("view " + r.id);
+          document.querySelector("#host").innerHTML = '<div role="dialog" aria-labelledby="t"><h2 id="t">Pass Details</h2><h2><button type="button" class="who"></button></h2><button type="button" class="close inline-flex items-center justify-center whitespace-nowrap"><span>Close</span></button>' + (r.status === "Ended" ? "" : '<form><button type="submit" class="end inline-flex items-center justify-center whitespace-nowrap">End Pass</button></form>') + "</div>";
+          document.querySelector(".who").textContent = r.who;
+          document.querySelector(".close").addEventListener("click", () => (document.querySelector("#host").innerHTML = ""));
+          const end = document.querySelector(".end");
+          if (end) end.addEventListener("click", (e) => { e.preventDefault(); r.status = "Ended"; window.__log.push("ended " + r.id); document.querySelector("#host").innerHTML = ""; draw(); });
+        };
+        draw();
+      </script></body></html>`;
+    await ctx.route("https://campus.goguardian.com/hallway-end", (route) => route.fulfill({ contentType: "text/html", body: hallHtml }));
+    const he = await ctx.newPage();
+    watch(he, "hallway-end");
+    await he.goto("https://campus.goguardian.com/hallway-end");
+    await he.bringToFront();
+    const hEnd = (first, last, destination) =>
+      sw.evaluate(
+        async (m) => {
+          const [t] = await chrome.tabs.query({ url: "https://campus.goguardian.com/hallway-end" });
+          return chrome.tabs.sendMessage(t.id, { type: "end-pass", method: "hallpass", ...m });
+        },
+        { student: { first, last }, destination },
+      );
+    await until(async () => (await hEnd("Demo", "Nobody", "x"))?.reason !== undefined, "hallway-end page answers");
+    await he.evaluate(() => (window.__log = []));
+    let hr = await hEnd("Demo", "Zulu", "6th Grade Bathroom");
+    check(hr?.ok && JSON.stringify(await he.evaluate(() => window.__log)) === JSON.stringify(["view 2", "ended 2"]), "Hallway end: a student with an old Ended row and a current Active row, the Active row's pass is ended, not the old one", JSON.stringify({ hr, log: await he.evaluate(() => window.__log) }));
+    await he.evaluate(() => (window.__log = []));
+    hr = await hEnd("Demo", "Yankee", "Library");
+    check(hr?.ok && JSON.stringify(await he.evaluate(() => window.__log)) === JSON.stringify(["view 4", "ended 4"]), "Hallway end: a student with two passes out, the one for the asked destination is ended (an Expired row counts as still out)", JSON.stringify({ hr, log: await he.evaluate(() => window.__log) }));
+    await he.evaluate(() => (window.__log = []));
+    hr = await hEnd("Demo", "Xray", "Library");
+    check(hr?.ok === false && !(await he.evaluate(() => window.__log)).some((l) => l.startsWith("ended")), "Hallway end: a student whose only row is Ended is reported as stuck and nothing is ended", JSON.stringify({ hr, log: await he.evaluate(() => window.__log) }));
+    await he.close();
+    await bp.bringToFront();
+  }
   // Read-only self-check (dry run) and scrubbed DOM snapshot exporter against the built-in mock page.
   await bReset([["Jordan Miller", "Library"], ["Ava Lee", "Nurse"]]);
   await bp.click("#list li:nth-child(2) button");
@@ -855,8 +919,8 @@ try {
   });
   check(
     edgeDiag1?.ok &&
-      /\[end via hallpass\][\s\S]*Way 1 of 4[\s\S]*1\. \[final\] Click "End Pass": READY \(1 match\)/.test(edgeDiag1.report) &&
-      /Way 3 of 4[\s\S]*2\. \[fixed\] Click "End Pass" \(optional\): READY \(1 match\)/.test(edgeDiag1.report) &&
+      /\[end via hallpass\][\s\S]*Way 1 of 5[\s\S]*1\. \[final\] Click "End Pass": READY \(1 match\)/.test(edgeDiag1.report) &&
+      /Way 3 of 5[\s\S]*2\. \[fixed\] Click "End Pass" \(optional\): READY \(1 match\)/.test(edgeDiag1.report) &&
       /4\. \[student\] Type "\{student\}" in "Select student": not on screen \(0\)/.test(edgeDiag1.report),
     "real-DOM bug fixes: End Pass resolves cleanly to foreground Pass Details (no ambiguity) and type step ignores button[role=combobox]",
     edgeDiag1?.report,

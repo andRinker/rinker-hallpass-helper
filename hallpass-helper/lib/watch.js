@@ -205,11 +205,12 @@ const PAGE_NAMES = { hallpass: "HallPass website", home: "GoGuardian home screen
 export const pageName = (kind) => PAGE_NAMES[kind] ?? kind;
 
 // "What the helper has learned", as text to paste into a chat. Only common words and the teacher's own
-// settings come through as they are; everything else is shaped like "Xxxxx".
+// destinations come through as they are; everything else is shaped like "Xxxxx".
 export function learnedReport(settings, { version = "", now = Date.now() } = {}) {
-  const keep = [settings.school, settings.teacherName, settings.origin, ...(settings.destinations ?? [])];
+  const keep = settings.destinations ?? [];
+  const hide = [settings.school, settings.teacherName, settings.origin];
   const roster = settings.roster ?? [];
-  const R = (text) => (typeof text === "string" ? HPH.redact(text, { keep, roster }) : text);
+  const R = (text) => (typeof text === "string" ? HPH.redact(text, { keep, hide, roster }) : text);
   const label = (step) => `${step.optional ? "(maybe) " : ""}${step.peek ? "(peek) " : ""}[${step.role}] ${R(HPH.stepLabel(step))}${step.commit ? " <- ends it" : ""}${step.done?.length ? `  (skipped when ${step.done.map((d) => (Array.isArray(d) ? d.map((x) => R(x.name)).join(" / ") : R(d.name))).join(", ")} is showing)` : ""}`;
   const routes = (macro) => routesOf(macro).map((steps, i) => ({ way: i + 1, steps: steps.map(label) }));
   const macros = settings.macros ?? {};

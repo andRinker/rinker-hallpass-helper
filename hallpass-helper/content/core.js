@@ -166,18 +166,20 @@
   HPH.shapeOf = (text) =>
     String(text).replace(/\p{Lu}/gu, "X").replace(/\p{Ll}/gu, "x").replace(/\p{N}/gu, "9");
 
-  // Keep the teacher's own settings and common UI words; shape everything else.
-  // Roster names are always shaped, even when they're also UI words.
-  HPH.redact = (text, { keep = [], roster = [] } = {}) => {
+  // Keep the teacher's own destinations and common UI words; shape everything else. Roster names are always
+  // shaped, even when they're also UI words. So are the `hide` words (the teacher's own name and the school
+  // or campus name), which must never appear in anything that gets sent home.
+  HPH.redact = (text, { keep = [], roster = [], hide = [] } = {}) => {
     const t = String(text ?? "").replace(/\s+/g, " ").trim();
     if (!t) return t;
     const rosterWords = new Set(roster.flatMap((s) => tokens(`${s.first} ${s.last}`)));
-    const mentionsRoster = tokens(t).some((w) => rosterWords.has(w));
-    if (!mentionsRoster && keep.some((k) => k && normalize(k) === normalize(t))) return t;
+    const hideWords = new Set(hide.flatMap(tokens));
+    const mentionsHidden = tokens(t).some((w) => rosterWords.has(w) || hideWords.has(w));
+    if (!mentionsHidden && keep.some((k) => k && normalize(k) === normalize(t))) return t;
     const keepWords = new Set(keep.flatMap(tokens));
     return t.replace(/[\p{L}\p{N}]+/gu, (w) => {
       const lw = w.toLowerCase();
-      if (rosterWords.has(lw)) return HPH.shapeOf(w);
+      if (rosterWords.has(lw) || hideWords.has(lw)) return HPH.shapeOf(w);
       if (UI_WORDS.has(lw) || keepWords.has(lw)) return w;
       return HPH.shapeOf(w);
     });

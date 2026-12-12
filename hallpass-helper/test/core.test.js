@@ -122,6 +122,18 @@ test("redact keeps UI words and the teacher's own settings, shapes everything el
   assert.equal(HPH.redact("José Núñez", opts), "Xxxx Xxxxx");
 });
 
+test("redact hides the teacher's own name and the school name when they are given as `hide`", () => {
+  const opts = { keep: ["6th Grade Bathroom"], hide: ["Andrew Rinker", "APS - Middle"], roster };
+  assert.equal(HPH.redact("Andrew Rinker", opts), "Xxxxxx Xxxxxx");
+  assert.equal(HPH.redact("XX Andrew Rinker", opts), "XX Xxxxxx Xxxxxx");
+  assert.equal(HPH.redact("APS - Middle", opts), "XXX - Xxxxxx");
+  assert.equal(HPH.redact("Rinker", opts), "Xxxxxx");
+  assert.equal(HPH.redact("6th Grade Bathroom", opts), "6th Grade Bathroom", "the teacher's destinations still show");
+  assert.equal(HPH.redact("Create Pass", opts), "Create Pass");
+  // Even when the hidden name is also a destination or a UI word.
+  assert.equal(HPH.redact("Nurse", { keep: ["Nurse"], hide: ["Nurse"] }), "Xxxxx");
+});
+
 test("redact shapes roster names even when they look like UI words", () => {
   const tricky = parseRoster("Grace Nurse");
   assert.equal(HPH.redact("Grace Nurse", { roster: tricky, keep: ["Nurse"] }), "Xxxxx Xxxxx");
